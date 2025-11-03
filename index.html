@@ -176,6 +176,18 @@
         padding: 10px;
       }
 
+      .player-info.you {
+        border: 3px solid #667eea;
+        font-weight: 700;
+        position: relative;
+      }
+
+      .player-info.you::before {
+        content: 'You: ';
+        color: #667eea;
+        font-weight: 700;
+      }
+
       .player-stone {
         display: inline-block;
         width: 20px;
@@ -199,29 +211,44 @@
         color: #666;
       }
 
+      .wins {
+        margin-top: 5px;
+        font-size: 14px;
+        color: #667eea;
+        font-weight: 600;
+      }
+
       .board-container {
         display: flex;
         justify-content: center;
         margin: 20px 0;
+        min-height: 475px; /* 19 * 25px to prevent layout shift */
       }
 
       #gameBoard {
         border: 3px solid #2d3748;
         background: #faf5e6;
         display: grid;
-        grid-template-columns: repeat(19, 1fr);
+        grid-template-columns: repeat(19, 25px);
+        grid-template-rows: repeat(19, 25px);
         gap: 0;
         cursor: pointer;
+        width: 475px; /* 19 * 25px */
+        height: 475px; /* 19 * 25px */
+        flex-shrink: 0;
       }
 
       .cell {
         width: 25px;
         height: 25px;
+        min-width: 25px;
+        min-height: 25px;
         border: 1px solid #cbd5e0;
         position: relative;
         display: flex;
         align-items: center;
         justify-content: center;
+        box-sizing: border-box;
       }
 
       .cell:hover {
@@ -267,6 +294,35 @@
         background: #fed7d7;
         color: #c53030;
       }
+
+      .rules-panel {
+        background: #f7fafc;
+        padding: 20px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+        border-left: 4px solid #667eea;
+      }
+
+      .rules-panel h2 {
+        font-size: 18px;
+        margin-bottom: 15px;
+        color: #333;
+      }
+
+      .rules-panel ul {
+        margin: 0;
+        padding-left: 20px;
+        color: #555;
+        line-height: 1.8;
+      }
+
+      .rules-panel li {
+        margin-bottom: 8px;
+      }
+
+      .rules-panel strong {
+        color: #667eea;
+      }
     </style>
   </head>
   <body>
@@ -292,14 +348,27 @@
         </div>
       </div>
 
+      <div class="rules-panel">
+        <h2>📖 How to Play</h2>
+        <ul>
+          <li><strong>Getting Started:</strong> Click "Create Room" to start a game. Share the room code with your opponent. They click "Join Room" and enter the code. The person who joins goes first as Player 1 (Black).</li>
+          <li><strong>Objective:</strong> Win by getting 5 stones in a row OR capturing 5 pairs (10 stones) of your opponent's stones.</li>
+          <li><strong>Turns:</strong> Players alternate placing stones on the board. Player 1 (Black) goes first.</li>
+          <li><strong>Captures:</strong> When you flank two adjacent opponent stones on both sides, they are removed and you score 1 capture (a pair counts as 1 capture).</li>
+          <li><strong>Winning:</strong> Get 5 in a row (horizontal, vertical, or diagonal) OR capture 5 pairs to win!</li>
+        </ul>
+      </div>
+
       <div class="game-info">
         <div class="player-info" id="player1Info">
           <div>Player 1 (Black)</div>
           <div class="captures">Captures: <span id="p1Captures">0</span></div>
+          <div class="wins">Wins: <span id="p1Wins">0</span></div>
         </div>
         <div class="player-info" id="player2Info">
           <div>Player 2 (White)</div>
           <div class="captures">Captures: <span id="p2Captures">0</span></div>
+          <div class="wins">Wins: <span id="p2Wins">0</span></div>
         </div>
       </div>
 
@@ -315,14 +384,19 @@
       (async function() {
         try {
           const response = await fetch('/api/config');
-          const config = await response.json();
-          window.WS_SERVER_URL = config.wsServerUrl;
+          if (response.ok) {
+            const config = await response.json();
+            window.WS_SERVER_URL = config.wsServerUrl;
+            console.log('Using WebSocket URL from config:', window.WS_SERVER_URL);
+          } else {
+            throw new Error('Config endpoint not available');
+          }
         } catch (error) {
-          console.warn('Could not load config, using default WebSocket URL');
-          // Fallback to default or environment variable
+          // Fallback to default for local development
           window.WS_SERVER_URL = window.WS_SERVER_URL || 
             (window.location.protocol === 'https:' ? 'wss:' : 'ws:') + 
             '//' + window.location.hostname + ':8080';
+          console.log('Using default WebSocket URL for local development:', window.WS_SERVER_URL);
         }
       })();
     </script>
@@ -386,32 +460,69 @@
           createBtn.disabled = true;
           joinBtn.disabled = true;
           disconnectBtn.disabled = false;
+          // Set player number once connected
+          if (webrtc.getMyPlayerNumber() !== null) {
+            game.setMyPlayerNumber(webrtc.getMyPlayerNumber());
+          }
+          // Send current win counts to sync with the other player
+          webrtc.sendMessage({
+            type: 'wins-update',
+            wins: game.getGameState().wins,
+          });
         } else {
           createBtn.disabled = false;
           joinBtn.disabled = false;
           disconnectBtn.disabled = true;
           roomIdDisplay.classList.remove('visible');
           document.getElementById('roomId').value = '';
+          // Reset player number and game number on disconnect
+          game.setMyPlayerNumber(null);
+          game.gameNumber = 1;
         }
       };
 
       webrtc.onMessage = (message) => {
         if (message.type === 'move') {
           game.makeMove(message.row, message.col, message.player);
+          // If this was a winning move, show the game over dialog for the opponent
+          if (message.isWin && message.winReason) {
+            const winnerMessage =
+              message.winReason === 'five-in-row'
+                ? `Player ${message.player} wins with 5 in a row!`
+                : `Player ${message.player} wins by capturing 5 pairs!`;
+            showMessage(winnerMessage, 'winner');
+          }
         } else if (message.type === 'reset') {
+          // Sync game number if provided, then reset the board
+          if (message.gameNumber !== undefined) {
+            game.gameNumber = message.gameNumber;
+          }
           game.reset();
           showMessage('Game reset', 'info');
+        } else if (message.type === 'wins-update') {
+          // Sync win counts from the other player
+          game.setWins(message.wins);
+        } else if (message.type === 'player-assignment') {
+          // The other player is telling us their player number
+          // We already know ours from room creation/join
+          console.log(`Other player is Player ${message.playerNumber}`);
+          // Both players now know their numbers, game can start
+          if (webrtc.getMyPlayerNumber() !== null) {
+            game.setMyPlayerNumber(webrtc.getMyPlayerNumber());
+          }
         }
       };
 
       // Game event handlers
-      game.onMove = (row, col, player) => {
+      game.onMove = (row, col, player, isWin, winReason) => {
         if (webrtc.isConnected()) {
           webrtc.sendMessage({
             type: 'move',
             row,
             col,
             player,
+            isWin: isWin || false,
+            winReason: winReason || null,
           });
         }
       };
@@ -422,6 +533,14 @@
             ? `Player ${winner} wins with 5 in a row!`
             : `Player ${winner} wins by capturing 5 pairs!`;
         showMessage(message, 'winner');
+        
+        // Send win counts update to the other player
+        if (webrtc.isConnected()) {
+          webrtc.sendMessage({
+            type: 'wins-update',
+            wins: game.getGameState().wins,
+          });
+        }
       };
 
       game.onUpdate = (gameState) => {
@@ -433,13 +552,28 @@
         const p1Info = document.getElementById('player1Info');
         const p2Info = document.getElementById('player2Info');
 
+        // Update active player indicator
         p1Info.classList.toggle('active', gameState.currentPlayer === 1);
         p2Info.classList.toggle('active', gameState.currentPlayer === 2);
+
+        // Update which player you are
+        if (gameState.myPlayerNumber === 1) {
+          p1Info.classList.add('you');
+          p2Info.classList.remove('you');
+        } else if (gameState.myPlayerNumber === 2) {
+          p1Info.classList.remove('you');
+          p2Info.classList.add('you');
+        } else {
+          p1Info.classList.remove('you');
+          p2Info.classList.remove('you');
+        }
 
         document.getElementById('p1Captures').textContent =
           gameState.captures[1];
         document.getElementById('p2Captures').textContent =
           gameState.captures[2];
+        document.getElementById('p1Wins').textContent = gameState.wins[1];
+        document.getElementById('p2Wins').textContent = gameState.wins[2];
       }
 
       function showMessage(text, type = 'info') {
@@ -451,9 +585,17 @@
         if (type === 'winner') {
           setTimeout(() => {
             if (confirm('Game over! Would you like to play again?')) {
-              game.reset();
+              game.startNewGame();
               if (webrtc.isConnected()) {
-                webrtc.sendMessage({ type: 'reset' });
+                webrtc.sendMessage({ 
+                  type: 'reset',
+                  gameNumber: game.getGameState().gameNumber
+                });
+                // Send win counts after reset in case they weren't synced
+                webrtc.sendMessage({
+                  type: 'wins-update',
+                  wins: game.getGameState().wins,
+                });
               }
             }
           }, 1000);

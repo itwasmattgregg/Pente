@@ -3,7 +3,10 @@ class PenteGame {
         this.boardSize = 19;
         this.board = Array(this.boardSize).fill(null).map(() => Array(this.boardSize).fill(0));
         this.currentPlayer = 1; // 1 = black, 2 = white
+        this.myPlayerNumber = null; // Which player am I? (1 or 2)
         this.captures = { 1: 0, 2: 0 };
+        this.wins = { 1: 0, 2: 0 }; // Track overall wins per player
+        this.gameNumber = 1; // Track which game we're on (for alternating starting player)
         this.gameOver = false;
         this.callbacks = {
             onMove: null,
@@ -14,12 +17,18 @@ class PenteGame {
         this.initBoard();
     }
 
+    setMyPlayerNumber(playerNumber) {
+        this.myPlayerNumber = playerNumber;
+        console.log(`I am Player ${playerNumber} (${playerNumber === 1 ? 'Black' : 'White'})`);
+        if (this.callbacks.onUpdate) {
+            this.callbacks.onUpdate(this.getGameState());
+        }
+    }
+
     initBoard() {
         const boardEl = document.getElementById('gameBoard');
         boardEl.innerHTML = '';
-        boardEl.style.gridTemplateColumns = `repeat(${this.boardSize}, 1fr)`;
-        boardEl.style.width = `${this.boardSize * 25}px`;
-        boardEl.style.height = `${this.boardSize * 25}px`;
+        // Don't set inline styles - let CSS handle the sizing to prevent layout shifts
 
         for (let row = 0; row < this.boardSize; row++) {
             for (let col = 0; col < this.boardSize; col++) {
@@ -38,6 +47,17 @@ class PenteGame {
             return;
         }
 
+        // Only allow moves if it's my turn and I'm assigned a player number
+        if (this.myPlayerNumber === null) {
+            console.log('Waiting for player assignment...');
+            return;
+        }
+
+        if (this.currentPlayer !== this.myPlayerNumber) {
+            console.log(`Not your turn! Current player: ${this.currentPlayer}, You are: ${this.myPlayerNumber}`);
+            return;
+        }
+
         this.makeMove(row, col, this.currentPlayer);
     }
 
@@ -52,34 +72,49 @@ class PenteGame {
 
         // Check for captures
         const captured = this.checkAndPerformCaptures(row, col, player);
-        this.captures[player] += captured.length;
+        // Each capture is a pair of 2 stones, so divide by 2 to get the number of pairs
+        this.captures[player] += captured.length / 2;
 
         // Check win conditions
+        let isWin = false;
+        let winReason = null;
+        
         if (this.checkFiveInRow(row, col, player)) {
             this.gameOver = true;
-            if (this.callbacks.onGameOver) {
-                this.callbacks.onGameOver(player, 'five-in-row');
-            }
-            return true;
+            isWin = true;
+            winReason = 'five-in-row';
         }
 
         if (this.captures[player] >= 5) {
             this.gameOver = true;
-            if (this.callbacks.onGameOver) {
-                this.callbacks.onGameOver(player, 'captures');
-            }
-            return true;
+            isWin = true;
+            winReason = 'captures';
         }
 
-        // Switch player
+        // Switch player (even if game is over, for consistency)
         this.currentPlayer = this.currentPlayer === 1 ? 2 : 1;
 
-        // Notify callbacks
+        // Always notify callbacks about the move (even if it's a winning move)
+        // This ensures the other player receives the move
         if (this.callbacks.onMove) {
-            this.callbacks.onMove(row, col, player);
+            this.callbacks.onMove(row, col, player, isWin, winReason);
         }
+        
+        // Update UI
         if (this.callbacks.onUpdate) {
             this.callbacks.onUpdate(this.getGameState());
+        }
+
+        // If it's a win, increment wins and notify the game over callback
+        if (isWin) {
+            this.wins[player]++;
+            if (this.callbacks.onGameOver) {
+                this.callbacks.onGameOver(player, winReason);
+            }
+            // Update UI with new win counts
+            if (this.callbacks.onUpdate) {
+                this.callbacks.onUpdate(this.getGameState());
+            }
         }
 
         return true;
@@ -196,11 +231,34 @@ class PenteGame {
 
     reset() {
         this.board = Array(this.boardSize).fill(null).map(() => Array(this.boardSize).fill(0));
-        this.currentPlayer = 1;
+        // Alternate starting player: odd games = Player 1, even games = Player 2
+        this.currentPlayer = this.gameNumber % 2 === 1 ? 1 : 2;
         this.captures = { 1: 0, 2: 0 };
         this.gameOver = false;
+        // Keep myPlayerNumber and wins - don't reset them
         this.initBoard();
         
+        if (this.callbacks.onUpdate) {
+            this.callbacks.onUpdate(this.getGameState());
+        }
+    }
+
+    startNewGame() {
+        this.gameNumber++;
+        this.reset();
+    }
+
+    setGameNumber(gameNumber) {
+        this.gameNumber = gameNumber;
+        // Update starting player based on game number
+        this.currentPlayer = this.gameNumber % 2 === 1 ? 1 : 2;
+        if (this.callbacks.onUpdate) {
+            this.callbacks.onUpdate(this.getGameState());
+        }
+    }
+
+    resetWins() {
+        this.wins = { 1: 0, 2: 0 };
         if (this.callbacks.onUpdate) {
             this.callbacks.onUpdate(this.getGameState());
         }
@@ -210,9 +268,23 @@ class PenteGame {
         return {
             board: this.board.map(row => [...row]),
             currentPlayer: this.currentPlayer,
+            myPlayerNumber: this.myPlayerNumber,
             captures: { ...this.captures },
+            wins: { ...this.wins },
+            gameNumber: this.gameNumber,
             gameOver: this.gameOver
         };
+    }
+
+    getWins() {
+        return { ...this.wins };
+    }
+
+    setWins(wins) {
+        this.wins = { ...wins };
+        if (this.callbacks.onUpdate) {
+            this.callbacks.onUpdate(this.getGameState());
+        }
     }
 
     set onMove(callback) {
