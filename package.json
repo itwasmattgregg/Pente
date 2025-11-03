@@ -1,0 +1,22 @@
+{
+  "name": "pente-webrtc",
+  "version": "1.0.0",
+  "description": "A 2-player Pente game playable via WebRTC",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "keywords": [
+    "pente",
+    "webrtc",
+    "multiplayer",
+    "game"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "ws": "^8.14.2"
+  }
+}
+

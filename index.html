@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pente - WebRTC Multiplayer</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        min-height: 100vh;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 20px;
+      }
+
+      .container {
+        background: white;
+        border-radius: 20px;
+        padding: 30px;
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+        max-width: 800px;
+        width: 100%;
+      }
+
+      h1 {
+        text-align: center;
+        color: #333;
+        margin-bottom: 20px;
+      }
+
+      .connection-panel {
+        background: #f5f5f5;
+        padding: 20px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+      }
+
+      .connection-panel h2 {
+        font-size: 18px;
+        margin-bottom: 15px;
+        color: #555;
+      }
+
+      .connection-controls {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      button {
+        padding: 10px 20px;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 14px;
+        font-weight: 600;
+        transition: all 0.3s;
+      }
+
+      button:hover:not(:disabled) {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+      }
+
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .btn-primary {
+        background: #667eea;
+        color: white;
+      }
+
+      .btn-secondary {
+        background: #48bb78;
+        color: white;
+      }
+
+      .btn-danger {
+        background: #f56565;
+        color: white;
+      }
+
+      input {
+        padding: 10px;
+        border: 2px solid #ddd;
+        border-radius: 5px;
+        font-size: 14px;
+        flex: 1;
+        min-width: 200px;
+      }
+
+      .status {
+        margin-top: 10px;
+        padding: 10px;
+        border-radius: 5px;
+        font-weight: 500;
+      }
+
+      .status.disconnected {
+        background: #fed7d7;
+        color: #c53030;
+      }
+
+      .status.connected {
+        background: #c6f6d5;
+        color: #22543d;
+      }
+
+      .status.connecting {
+        background: #feebc8;
+        color: #7c2d12;
+      }
+
+      .status.error {
+        background: #fed7d7;
+        color: #c53030;
+      }
+
+      .room-id {
+        margin-top: 10px;
+        padding: 10px;
+        background: #e6fffa;
+        border: 2px solid #38b2ac;
+        border-radius: 5px;
+        text-align: center;
+        font-weight: 600;
+        font-size: 16px;
+        color: #2c5282;
+        display: none;
+      }
+
+      .room-id.visible {
+        display: block;
+      }
+
+      .room-id-label {
+        font-size: 12px;
+        color: #666;
+        margin-bottom: 5px;
+      }
+
+      .room-id-value {
+        font-size: 20px;
+        letter-spacing: 2px;
+        font-family: monospace;
+      }
+
+      .game-info {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 20px;
+        padding: 15px;
+        background: #f7fafc;
+        border-radius: 10px;
+      }
+
+      .player-info {
+        text-align: center;
+        flex: 1;
+      }
+
+      .player-info.active {
+        background: #e6fffa;
+        border: 2px solid #38b2ac;
+        border-radius: 10px;
+        padding: 10px;
+      }
+
+      .player-stone {
+        display: inline-block;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        margin-right: 5px;
+      }
+
+      .player-stone.black {
+        background: #1a202c;
+      }
+
+      .player-stone.white {
+        background: #f7fafc;
+        border: 2px solid #1a202c;
+      }
+
+      .captures {
+        margin-top: 5px;
+        font-size: 14px;
+        color: #666;
+      }
+
+      .board-container {
+        display: flex;
+        justify-content: center;
+        margin: 20px 0;
+      }
+
+      #gameBoard {
+        border: 3px solid #2d3748;
+        background: #faf5e6;
+        display: grid;
+        grid-template-columns: repeat(19, 1fr);
+        gap: 0;
+        cursor: pointer;
+      }
+
+      .cell {
+        width: 25px;
+        height: 25px;
+        border: 1px solid #cbd5e0;
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .cell:hover {
+        background: rgba(102, 126, 234, 0.1);
+      }
+
+      .stone {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        position: absolute;
+      }
+
+      .stone.black {
+        background: #1a202c;
+      }
+
+      .stone.white {
+        background: #f7fafc;
+        border: 2px solid #1a202c;
+      }
+
+      .message {
+        margin-top: 15px;
+        padding: 15px;
+        border-radius: 5px;
+        text-align: center;
+        font-weight: 600;
+        font-size: 16px;
+      }
+
+      .message.info {
+        background: #bee3f8;
+        color: #2c5282;
+      }
+
+      .message.winner {
+        background: #c6f6d5;
+        color: #22543d;
+      }
+
+      .message.error {
+        background: #fed7d7;
+        color: #c53030;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>🎮 Pente</h1>
+
+      <div class="connection-panel">
+        <h2>Connection</h2>
+        <div class="connection-controls">
+          <button id="createRoom" class="btn-primary">Create Room</button>
+          <input type="text" id="roomId" placeholder="Enter room ID to join" />
+          <button id="joinRoom" class="btn-secondary">Join Room</button>
+          <button id="disconnect" class="btn-danger" disabled>
+            Disconnect
+          </button>
+        </div>
+        <div id="connectionStatus" class="status disconnected">
+          Disconnected
+        </div>
+        <div id="roomIdDisplay" class="room-id">
+          <div class="room-id-label">Room ID (share with your opponent):</div>
+          <div class="room-id-value" id="roomIdValue"></div>
+        </div>
+      </div>
+
+      <div class="game-info">
+        <div class="player-info" id="player1Info">
+          <div>Player 1 (Black)</div>
+          <div class="captures">Captures: <span id="p1Captures">0</span></div>
+        </div>
+        <div class="player-info" id="player2Info">
+          <div>Player 2 (White)</div>
+          <div class="captures">Captures: <span id="p2Captures">0</span></div>
+        </div>
+      </div>
+
+      <div class="board-container">
+        <div id="gameBoard"></div>
+      </div>
+
+      <div id="message" class="message info" style="display: none"></div>
+    </div>
+
+    <script>
+      // Load WebSocket server URL from config
+      (async function() {
+        try {
+          const response = await fetch('/api/config');
+          const config = await response.json();
+          window.WS_SERVER_URL = config.wsServerUrl;
+        } catch (error) {
+          console.warn('Could not load config, using default WebSocket URL');
+          // Fallback to default or environment variable
+          window.WS_SERVER_URL = window.WS_SERVER_URL || 
+            (window.location.protocol === 'https:' ? 'wss:' : 'ws:') + 
+            '//' + window.location.hostname + ':8080';
+        }
+      })();
+    </script>
+    <script src="game.js"></script>
+    <script src="webrtc.js"></script>
+    <script>
+      // Initialize game
+      const game = new PenteGame();
+      const webrtc = new WebRTCManager();
+
+      // Connection buttons
+      document.getElementById('createRoom').addEventListener('click', () => {
+        const roomId = Math.random().toString(36).substring(2, 8).toUpperCase();
+        document.getElementById('roomId').value = roomId;
+        document.getElementById('roomIdValue').textContent = roomId;
+        document.getElementById('roomIdDisplay').classList.add('visible');
+        document.getElementById('createRoom').disabled = true;
+        document.getElementById('joinRoom').disabled = true;
+        webrtc.createRoom(roomId);
+      });
+
+      document.getElementById('joinRoom').addEventListener('click', () => {
+        const roomId = document.getElementById('roomId').value.trim();
+        if (!roomId) {
+          showMessage('Please enter a room ID', 'error');
+          return;
+        }
+        document.getElementById('createRoom').disabled = true;
+        document.getElementById('joinRoom').disabled = true;
+        webrtc.joinRoom(roomId);
+      });
+
+      document.getElementById('disconnect').addEventListener('click', () => {
+        webrtc.disconnect();
+        document.getElementById('roomIdDisplay').classList.remove('visible');
+        document.getElementById('roomId').value = '';
+        showMessage('Disconnected', 'info');
+      });
+
+      // WebRTC event handlers
+      webrtc.onStatusChange = (status, state) => {
+        const statusEl = document.getElementById('connectionStatus');
+        statusEl.textContent = status;
+        statusEl.className = `status ${state}`;
+      };
+
+      webrtc.onError = (error) => {
+        showMessage(error, 'error');
+        // Re-enable buttons on error
+        document.getElementById('createRoom').disabled = false;
+        document.getElementById('joinRoom').disabled = false;
+      };
+
+      webrtc.onConnectionChange = (connected) => {
+        const createBtn = document.getElementById('createRoom');
+        const joinBtn = document.getElementById('joinRoom');
+        const disconnectBtn = document.getElementById('disconnect');
+        const roomIdDisplay = document.getElementById('roomIdDisplay');
+
+        if (connected) {
+          createBtn.disabled = true;
+          joinBtn.disabled = true;
+          disconnectBtn.disabled = false;
+        } else {
+          createBtn.disabled = false;
+          joinBtn.disabled = false;
+          disconnectBtn.disabled = true;
+          roomIdDisplay.classList.remove('visible');
+          document.getElementById('roomId').value = '';
+        }
+      };
+
+      webrtc.onMessage = (message) => {
+        if (message.type === 'move') {
+          game.makeMove(message.row, message.col, message.player);
+        } else if (message.type === 'reset') {
+          game.reset();
+          showMessage('Game reset', 'info');
+        }
+      };
+
+      // Game event handlers
+      game.onMove = (row, col, player) => {
+        if (webrtc.isConnected()) {
+          webrtc.sendMessage({
+            type: 'move',
+            row,
+            col,
+            player,
+          });
+        }
+      };
+
+      game.onGameOver = (winner, reason) => {
+        const message =
+          reason === 'five-in-row'
+            ? `Player ${winner} wins with 5 in a row!`
+            : `Player ${winner} wins by capturing 5 pairs!`;
+        showMessage(message, 'winner');
+      };
+
+      game.onUpdate = (gameState) => {
+        // Update UI
+        updatePlayerInfo(gameState);
+      };
+
+      function updatePlayerInfo(gameState) {
+        const p1Info = document.getElementById('player1Info');
+        const p2Info = document.getElementById('player2Info');
+
+        p1Info.classList.toggle('active', gameState.currentPlayer === 1);
+        p2Info.classList.toggle('active', gameState.currentPlayer === 2);
+
+        document.getElementById('p1Captures').textContent =
+          gameState.captures[1];
+        document.getElementById('p2Captures').textContent =
+          gameState.captures[2];
+      }
+
+      function showMessage(text, type = 'info') {
+        const messageEl = document.getElementById('message');
+        messageEl.textContent = text;
+        messageEl.className = `message ${type}`;
+        messageEl.style.display = 'block';
+
+        if (type === 'winner') {
+          setTimeout(() => {
+            if (confirm('Game over! Would you like to play again?')) {
+              game.reset();
+              if (webrtc.isConnected()) {
+                webrtc.sendMessage({ type: 'reset' });
+              }
+            }
+          }, 1000);
+        }
+      }
+    </script>
+  </body>
+</html>
