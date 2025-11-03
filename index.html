@@ -280,6 +280,10 @@
         font-size: 16px;
       }
 
+      #messageText {
+        margin-bottom: 10px;
+      }
+
       .message.info {
         background: #bee3f8;
         color: #2c5282;
@@ -294,6 +298,31 @@
         background: #fed7d7;
         color: #c53030;
       }
+
+      .new-game-button {
+        margin-top: 15px;
+        padding: 12px 24px;
+        background: #667eea;
+        color: white;
+        border: none;
+        border-radius: 8px;
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+        display: none;
+        transition: all 0.3s;
+      }
+
+      .new-game-button:hover {
+        background: #5568d3;
+        transform: translateY(-2px);
+        box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+      }
+
+      .new-game-button:active {
+        transform: translateY(0);
+      }
+
 
       .rules-panel {
         background: #f7fafc;
@@ -376,7 +405,10 @@
         <div id="gameBoard"></div>
       </div>
 
-      <div id="message" class="message info" style="display: none"></div>
+      <div id="message" class="message info" style="display: none">
+        <div id="messageText"></div>
+        <button id="newGameButton" class="new-game-button">New Game</button>
+      </div>
     </div>
 
     <script>
@@ -576,29 +608,47 @@
         document.getElementById('p2Wins').textContent = gameState.wins[2];
       }
 
+      function startNewGame() {
+        game.startNewGame();
+        if (webrtc.isConnected()) {
+          webrtc.sendMessage({ 
+            type: 'reset',
+            gameNumber: game.getGameState().gameNumber
+          });
+          // Send win counts after reset in case they weren't synced
+          webrtc.sendMessage({
+            type: 'wins-update',
+            wins: game.getGameState().wins,
+          });
+        }
+        // Hide message after starting new game
+        document.getElementById('message').style.display = 'none';
+      }
+
+      // Set up new game button handler
+      document.getElementById('newGameButton').addEventListener('click', () => {
+        startNewGame();
+      });
+
       function showMessage(text, type = 'info') {
         const messageEl = document.getElementById('message');
-        messageEl.textContent = text;
+        const messageTextEl = document.getElementById('messageText');
+        messageTextEl.textContent = text;
         messageEl.className = `message ${type}`;
         messageEl.style.display = 'block';
 
         if (type === 'winner') {
+          // Show the new game button for winner messages
+          document.getElementById('newGameButton').style.display = 'inline-block';
+          // Also show the dialog after a delay
           setTimeout(() => {
             if (confirm('Game over! Would you like to play again?')) {
-              game.startNewGame();
-              if (webrtc.isConnected()) {
-                webrtc.sendMessage({ 
-                  type: 'reset',
-                  gameNumber: game.getGameState().gameNumber
-                });
-                // Send win counts after reset in case they weren't synced
-                webrtc.sendMessage({
-                  type: 'wins-update',
-                  wins: game.getGameState().wins,
-                });
-              }
+              startNewGame();
             }
           }, 1000);
+        } else {
+          // Hide the button for non-winner messages
+          document.getElementById('newGameButton').style.display = 'none';
         }
       }
     </script>

@@ -14,8 +14,38 @@ This guide explains how to deploy the Pente game to production. The application 
 2. Click "New Project" → "Deploy from GitHub repo"
 3. Select your repository
 4. Railway will detect `server.js` and automatically set it up
-5. After deployment, Railway will provide a URL like `your-app.railway.app`
-6. Note the WebSocket URL (e.g., `wss://your-app.railway.app`)
+5. **Find your deployment URL (try these methods):**
+   
+   **Method 1: Service Overview**
+   - Click on your service in the Railway dashboard
+   - Look at the service overview page
+   - You might see a URL displayed at the top, or a "View" or "Open" button
+   
+   **Method 2: Settings Tab**
+   - Click on your service → **Settings** tab
+   - Look for **Domains** or **Networking** section
+   - If you see an option to "Add Domain" or "Generate Domain", click it
+   - Railway will generate a domain like `your-service-production-XXXX.up.railway.app`
+   
+   **Method 3: Deployments Tab**
+   - Click on your service → **Deployments** tab
+   - Click on the latest deployment
+   - Check if there's a URL shown in the deployment details
+   
+   **Method 4: Check Logs**
+   - Go to your service → **Logs** tab
+   - Look for any console output that might show the URL
+   - Railway might print the URL when the server starts
+   
+   **Method 5: Manual Check**
+   - Railway domains typically follow the pattern: `your-service-name-production-XXXX.up.railway.app`
+   - Try accessing: `https://your-service-name-production-XXXX.up.railway.app` in a browser
+   - If it's a WebSocket server, you might get a connection error, but that confirms the URL exists
+
+6. **Convert to WebSocket URL:**
+   - Once you have the domain, use `wss://` (not `ws://`) for secure WebSocket
+   - Example: If your domain is `pente-server-production-abc123.up.railway.app`, use `wss://pente-server-production-abc123.up.railway.app`
+   - **Note:** Railway automatically handles WebSocket connections on the same port as HTTP/HTTPS
 
 #### Using Render
 
@@ -136,4 +166,44 @@ After deployment:
 ### Port Issues
 - Railway/Render usually assign a port automatically via `process.env.PORT`
 - Update `server.js` to use `process.env.PORT || 8080`
+- Railway automatically exposes your service on port 443 (HTTPS/WSS) when you use a public domain
+
+### Finding Railway URL - Troubleshooting
+
+If you can't find the Railway URL anywhere:
+
+1. **Check if your service is configured as HTTP:**
+   - Railway needs the service to be detected as an HTTP service (not raw TCP)
+   - Since we're using WebSocket, Railway should detect it as HTTP-compatible
+   - If not, you might need to add an HTTP endpoint or configure it differently
+
+2. **Add a public domain manually:**
+   - In Railway, go to your service → **Settings**
+   - Look for **Domains** section (might be under "Networking" or "Public Networking")
+   - Click **+ Add Domain** or **Generate Domain**
+   - Railway will create a domain for you
+
+3. **Check Railway's new interface:**
+   - Railway has updated their UI - the domain might be in a different location
+   - Try looking in the service's main page (not in Settings)
+   - Check for a "Public URL" or "Domain" field near the top of the service page
+
+4. **Use Railway CLI:**
+   ```bash
+   npm install -g @railway/cli
+   railway login
+   railway status
+   ```
+   This might show the deployment URL
+
+5. **Contact Railway Support:**
+   - If none of the above work, Railway's support can help you find or generate a domain
+   - Railway domains typically look like: `your-service-production-XXXX.up.railway.app`
+
+**Alternative: Use ngrok for testing**
+If you need a quick solution while figuring out Railway:
+- Install ngrok: `npm install -g ngrok`
+- Run: `ngrok http 8080` (or whatever port your server uses locally)
+- Use the ngrok URL with `wss://` prefix (e.g., `wss://abc123.ngrok.io`)
+- Note: ngrok free tier URLs change on restart, so this is only for testing
 
