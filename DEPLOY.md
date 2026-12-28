@@ -14,37 +14,13 @@ This guide explains how to deploy the Pente game to production. The application 
 2. Click "New Project" → "Deploy from GitHub repo"
 3. Select your repository
 4. Railway will detect `server.js` and automatically set it up
-5. **Find your deployment URL (try these methods):**
-   
-   **Method 1: Service Overview**
-   - Click on your service in the Railway dashboard
-   - Look at the service overview page
-   - You might see a URL displayed at the top, or a "View" or "Open" button
-   
-   **Method 2: Settings Tab**
-   - Click on your service → **Settings** tab
-   - Look for **Domains** or **Networking** section
-   - If you see an option to "Add Domain" or "Generate Domain", click it
-   - Railway will generate a domain like `your-service-production-XXXX.up.railway.app`
-   
-   **Method 3: Deployments Tab**
-   - Click on your service → **Deployments** tab
-   - Click on the latest deployment
-   - Check if there's a URL shown in the deployment details
-   
-   **Method 4: Check Logs**
-   - Go to your service → **Logs** tab
-   - Look for any console output that might show the URL
-   - Railway might print the URL when the server starts
-   
-   **Method 5: Manual Check**
-   - Railway domains typically follow the pattern: `your-service-name-production-XXXX.up.railway.app`
-   - Try accessing: `https://your-service-name-production-XXXX.up.railway.app` in a browser
-   - If it's a WebSocket server, you might get a connection error, but that confirms the URL exists
+5. **Generate a public URL:**
+   - Click on your service → **Settings** → **Networking**
+   - Click **Generate Domain** and copy the domain Railway creates
 
 6. **Convert to WebSocket URL:**
    - Once you have the domain, use `wss://` (not `ws://`) for secure WebSocket
-   - Example: If your domain is `pente-server-production-abc123.up.railway.app`, use `wss://pente-server-production-abc123.up.railway.app`
+   - Example: If your domain is `your-service.up.railway.app`, use `wss://your-service.up.railway.app`
    - **Note:** Railway automatically handles WebSocket connections on the same port as HTTP/HTTPS
 
 #### Using Render
@@ -62,14 +38,14 @@ This guide explains how to deploy the Pente game to production. The application 
    - `PORT=8080` (or let Render assign it)
 6. Deploy and note the WebSocket URL (e.g., `wss://your-app.onrender.com`)
 
-#### Update server.js for production
+#### Server settings
 
-You may need to update `server.js` to use the PORT environment variable:
+`server.js` already listens on the `PORT` environment variable (falling back to 8080), so no code changes are needed.
 
-```javascript
-const PORT = process.env.PORT || 8080;
-const wss = new WebSocket.Server({ port: PORT });
-```
+- **Health check:** `GET /health` returns HTTP 200 while the server is running. Use `/health` as the health check path if your platform supports one, or open `https://<your-server-domain>/health` to check that the server is reachable.
+- **Allowed origins (recommended in production):** set `ALLOWED_ORIGINS` to the origin of your Vercel site, e.g. `https://your-site.example` (no path or trailing slash), once you know it from Step 2. Browser connections from other sites are then refused. Separate several origins with commas. Vercel preview deployments use different origins, so add any you want to be able to play from.
+
+See [Environment Variables](#environment-variables) for the full list.
 
 ### Step 2: Deploy Frontend to Vercel
 
@@ -94,10 +70,12 @@ const wss = new WebSocket.Server({ port: PORT });
    - Navigate to **Settings → Environment Variables**
    - Add a new variable:
      - **Name**: `WS_SERVER_URL`
-     - **Value**: `wss://your-websocket-server-url.com` (use the URL from Step 1)
+     - **Value**: the `wss://` URL from Step 1, e.g. `wss://your-server.example`
      - **Environment**: Production, Preview, and Development (select all)
    - Click "Save"
    - **Redeploy** your application (go to Deployments → click the 3 dots → Redeploy)
+
+   This variable is required on Vercel. If it is unset or is not a valid `ws://` or `wss://` URL, `/api/config` returns `null` and the page falls back to port 8080 on the site's own host (`wss://<site host>:8080`), where no signaling server is running on Vercel.
 
 ### Step 3: Verify Configuration
 
@@ -110,13 +88,22 @@ The frontend automatically loads the WebSocket server URL from the `/api/config`
 
 #### Alternative: Quick Test (Hardcode URL)
 
-If you want to test quickly without environment variables, you can temporarily hardcode the URL in `index.html` by adding this before the closing `</body>` tag:
+If you want to test quickly without environment variables, you can temporarily hardcode the URL in `index.html` by adding a `data-ws-server` attribute to the existing `webrtc.js` script tag:
 
 ```html
-<script>
-  window.WS_SERVER_URL = 'wss://your-websocket-server-url.com';
-</script>
+<script src="webrtc.js" data-ws-server="wss://your-server.example"></script>
 ```
+
+The attribute takes priority over `WS_SERVER_URL`, so remove it when you are done. Do not use an inline `<script>` for this: the Content-Security-Policy blocks it.
+
+### Security Headers
+
+`vercel.json` sets security headers on every route, including a strict Content-Security-Policy (CSP). It only allows scripts, styles and fonts served from the site itself, and blocks inline `<script>` and `<style>` blocks and `style=""` attributes. If you later add a third-party script, style or font, or any inline code, the CSP in `vercel.json` must be changed to allow it.
+
+- `connect-src` allows any `ws:`/`wss:` host because the signaling server's address is different for each deployment. You can narrow it to your own server's URL.
+- `Strict-Transport-Security` includes subdomains. If you use a custom domain, make sure its subdomains also support HTTPS.
+
+These headers are applied by Vercel only. If you host the frontend elsewhere, configure them there.
 
 ## Option 2: Deploy Everything to Railway/Render
 
@@ -129,6 +116,8 @@ If you prefer to host everything on one platform:
    - `/` → static files
    - `/ws` → WebSocket server
 
+`server.js` does not serve the static files itself, and `/api/config` only exists on Vercel, so set the WebSocket URL with the `data-ws-server` attribute described above.
+
 ## Option 3: Use Vercel Edge Functions (Advanced)
 
 For a serverless approach, you could use:
@@ -138,10 +127,12 @@ For a serverless approach, you could use:
 ## Environment Variables
 
 ### Frontend (Vercel)
-- `WS_SERVER_URL`: WebSocket server URL (e.g., `wss://your-app.railway.app`)
+- `WS_SERVER_URL` (required): WebSocket server URL (e.g., `wss://your-server.example`)
 
 ### Backend (Railway/Render)
 - `PORT`: Server port (usually auto-assigned)
+- `ALLOWED_ORIGINS` (optional, recommended in production): Comma-separated list of site origins allowed to connect. If unset, all origins are allowed
+- `MAX_ROOMS`, `MAX_CONNECTIONS` (optional): Limits on open rooms and connections. The defaults are defined in `server.js`
 
 ## Testing
 
@@ -155,55 +146,20 @@ After deployment:
 
 ### WebSocket Connection Fails
 - Ensure your WebSocket server URL uses `wss://` (not `ws://`) for HTTPS sites
-- Check that CORS is properly configured if needed
-- Verify the WebSocket server is running and accessible
+- If `ALLOWED_ORIGINS` is set on the server, check that it contains the exact origin of the page you are playing from
+- Verify the WebSocket server is running and accessible by opening `https://<your-server-domain>/health`
+- Open `/api/config` on your Vercel site. If it shows `"wsServerUrl":null`, `WS_SERVER_URL` is missing or invalid
 
 ### Environment Variables Not Working
 - Make sure to redeploy after adding environment variables
 - Check that the variable name matches exactly (case-sensitive)
-- For Vercel, environment variables are available at build time, not runtime
+- `WS_SERVER_URL` is read by the `api/config` function when the page requests it, not at build time. Existing Vercel deployments keep their original values though, so a change needs a redeploy
 
 ### Port Issues
 - Railway/Render usually assign a port automatically via `process.env.PORT`
-- Update `server.js` to use `process.env.PORT || 8080`
+- `server.js` already uses `process.env.PORT || 8080`, so it needs no changes
 - Railway automatically exposes your service on port 443 (HTTPS/WSS) when you use a public domain
 
-### Finding Railway URL - Troubleshooting
+### Finding Railway URL
 
-If you can't find the Railway URL anywhere:
-
-1. **Check if your service is configured as HTTP:**
-   - Railway needs the service to be detected as an HTTP service (not raw TCP)
-   - Since we're using WebSocket, Railway should detect it as HTTP-compatible
-   - If not, you might need to add an HTTP endpoint or configure it differently
-
-2. **Add a public domain manually:**
-   - In Railway, go to your service → **Settings**
-   - Look for **Domains** section (might be under "Networking" or "Public Networking")
-   - Click **+ Add Domain** or **Generate Domain**
-   - Railway will create a domain for you
-
-3. **Check Railway's new interface:**
-   - Railway has updated their UI - the domain might be in a different location
-   - Try looking in the service's main page (not in Settings)
-   - Check for a "Public URL" or "Domain" field near the top of the service page
-
-4. **Use Railway CLI:**
-   ```bash
-   npm install -g @railway/cli
-   railway login
-   railway status
-   ```
-   This might show the deployment URL
-
-5. **Contact Railway Support:**
-   - If none of the above work, Railway's support can help you find or generate a domain
-   - Railway domains typically look like: `your-service-production-XXXX.up.railway.app`
-
-**Alternative: Use ngrok for testing**
-If you need a quick solution while figuring out Railway:
-- Install ngrok: `npm install -g ngrok`
-- Run: `ngrok http 8080` (or whatever port your server uses locally)
-- Use the ngrok URL with `wss://` prefix (e.g., `wss://abc123.ngrok.io`)
-- Note: ngrok free tier URLs change on restart, so this is only for testing
-
+Railway services do not have a public URL until you create one. Go to your service → **Settings** → **Networking** and click **Generate Domain**. If a domain already exists, it is shown in the same place.
