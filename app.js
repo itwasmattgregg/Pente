@@ -32,6 +32,8 @@ const roomIdDisplay = document.getElementById('roomIdDisplay');
 const roomIdValue = document.getElementById('roomIdValue');
 const copyStatus = document.getElementById('copyStatus');
 const newGameButton = document.getElementById('newGameButton');
+const placeBar = document.getElementById('placeBar');
+const placeButton = document.getElementById('placeStone');
 const messageEl = document.getElementById('message');
 
 const game = new PenteGame();
@@ -242,6 +244,31 @@ game.onGameOver = (winner, reason) => {
 
 game.onUpdate = render;
 
+// Touch screens: a tap aims, this button plays the stone. The bar appears with the
+// first aim and then stays, so the page doesn't jump on every move.
+game.onAimChange = (aim) => {
+  if (aim) {
+    placeBar.hidden = false;
+    announce(`Aiming at row ${aim.row + 1}, column ${aim.col + 1}. Press Place stone to confirm.`);
+  }
+  updatePlaceButton(game.getGameState());
+};
+
+function updatePlaceButton(gameState) {
+  const myTurn = phase === 'connected' && !gameState.gameOver &&
+    gameState.currentPlayer === gameState.myPlayerNumber;
+  placeButton.disabled = !game.aim;
+  if (game.aim) {
+    placeButton.textContent = 'Place stone';
+  } else {
+    placeButton.textContent = myTurn ? 'Tap a square to aim' : 'Wait for your turn';
+  }
+}
+
+placeButton.addEventListener('click', () => {
+  game.confirmAim();
+});
+
 game.onRejectedClick = (reason) => {
   announce(
     {
@@ -296,6 +323,7 @@ function render(gameState) {
   }
 
   newGameButton.hidden = !(phase === 'connected' && gameState.gameOver);
+  updatePlaceButton(gameState);
   setText(document.getElementById('turnStatus'), describeTurn(gameState));
 }
 

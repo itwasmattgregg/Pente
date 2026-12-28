@@ -13,8 +13,14 @@ class PenteGame {
             onMove: null,
             onGameOver: null,
             onUpdate: null,
-            onRejectedClick: null
+            onRejectedClick: null,
+            onAimChange: null
         };
+
+        // On touch screens the squares are smaller than a fingertip, so a tap only
+        // aims ({ row, col }) and the move is made with confirmAim()
+        this.aim = null;
+        this.lastPointerType = 'mouse';
 
         // Rendering is optional so the rules can run (and be tested) without a DOM
         this.boardEl = typeof document !== 'undefined' ? document.getElementById('gameBoard') : null;
@@ -27,6 +33,7 @@ class PenteGame {
 
     setMyPlayerNumber(playerNumber) {
         this.myPlayerNumber = playerNumber;
+        this.clearAim();
         if (this.callbacks.onUpdate) {
             this.callbacks.onUpdate(this.getGameState());
         }
@@ -53,7 +60,16 @@ class PenteGame {
                 cell.dataset.col = col;
                 cell.setAttribute('role', 'gridcell');
                 cell.tabIndex = -1;
-                cell.addEventListener('click', () => this.handleCellClick(row, col));
+                cell.addEventListener('click', (event) => {
+                    // Keyboard-generated clicks have no pointer type and detail 0
+                    const pointerType = event.pointerType ||
+                        (event.detail === 0 ? 'keyboard' : this.lastPointerType);
+                    if (pointerType === 'touch' || pointerType === 'pen') {
+                        this.handleCellTap(row, col);
+                    } else {
+                        this.handleCellClick(row, col);
+                    }
+                });
                 cell.addEventListener('focus', () => this.setFocusPosition(row, col));
                 rowEl.appendChild(cell);
                 this.cells[row][col] = cell;
@@ -65,6 +81,10 @@ class PenteGame {
 
         this.setFocusPosition(this.focusPosition.row, this.focusPosition.col);
         this.boardEl.addEventListener('keydown', (event) => this.handleKeyDown(event));
+        // Not every browser reports the pointer type on click events
+        this.boardEl.addEventListener('pointerdown', (event) => {
+            this.lastPointerType = event.pointerType || 'mouse';
+        });
     }
 
     // Roving tabindex: exactly one cell can be reached with Tab
@@ -122,26 +142,102 @@ class PenteGame {
         this.cells[row][col].focus();
     }
 
-    handleCellClick(row, col) {
-        let rejection = null;
+    // Why the local player can't play here right now, or null if they can
+    getClickRejection(row, col) {
         if (this.myPlayerNumber === null) {
-            rejection = 'not-connected';
-        } else if (this.gameOver) {
-            rejection = 'game-over';
-        } else if (this.currentPlayer !== this.myPlayerNumber) {
-            rejection = 'not-your-turn';
-        } else if (this.board[row][col] !== 0) {
-            rejection = 'occupied';
+            return 'not-connected';
+        }
+        if (this.gameOver) {
+            return 'game-over';
+        }
+        if (this.currentPlayer !== this.myPlayerNumber) {
+            return 'not-your-turn';
+        }
+        if (!this.isValidPosition(row, col) || this.board[row][col] !== 0) {
+            return 'occupied';
+        }
+        return null;
+    }
+
+    rejectClick(rejection) {
+        if (this.callbacks.onRejectedClick) {
+            this.callbacks.onRejectedClick(rejection);
+        }
+    }
+
+    // Mouse and keyboard: place the stone straight away
+    handleCellClick(row, col) {
+        const rejection = this.getClickRejection(row, col);
+        if (rejection) {
+            this.rejectClick(rejection);
+            return false;
         }
 
+        return this.makeMove(row, col, this.currentPlayer);
+    }
+
+    // Touch: aim at the square. Nothing is played until confirmAim().
+    handleCellTap(row, col) {
+        const rejection = this.getClickRejection(row, col);
         if (rejection) {
-            if (this.callbacks.onRejectedClick) {
-                this.callbacks.onRejectedClick(rejection);
-            }
+            this.rejectClick(rejection);
+            return false;
+        }
+
+        this.setAim({ row, col });
+        return true;
+    }
+
+    // Play the stone at the aimed square
+    confirmAim() {
+        if (!this.aim) {
+            return false;
+        }
+        const { row, col } = this.aim;
+        return this.handleCellClick(row, col);
+    }
+
+    clearAim() {
+        this.setAim(null);
+    }
+
+    setAim(position) {
+        const previous = this.aim;
+        if (!previous && !position) {
             return;
         }
+        this.aim = position;
 
-        this.makeMove(row, col, this.currentPlayer);
+        if (this.boardEl) {
+            if (previous) {
+                this.renderAim(previous, false);
+            }
+            if (position) {
+                this.renderAim(position, true);
+            }
+        }
+        if (this.callbacks.onAimChange) {
+            this.callbacks.onAimChange(position ? { ...position } : null);
+        }
+    }
+
+    // Show or hide the ghost stone and the highlighted row and column
+    renderAim({ row, col }, visible) {
+        for (let i = 0; i < this.boardSize; i++) {
+            this.cells[row][i].classList.toggle('aim-line', visible);
+            this.cells[i][col].classList.toggle('aim-line', visible);
+        }
+        const cell = this.cells[row][col];
+        cell.classList.toggle('aim', visible);
+        const ghost = cell.querySelector('.ghost-stone');
+        if (ghost) {
+            ghost.remove();
+        }
+        if (visible) {
+            const stone = document.createElement('div');
+            stone.className = `ghost-stone ${this.currentPlayer === 1 ? 'black' : 'white'}`;
+            cell.appendChild(stone);
+        }
     }
 
     // Moves can come from the other player's browser, so everything is validated here.
@@ -160,6 +256,8 @@ class PenteGame {
         if (!this.isLegalMove(row, col, player)) {
             return false;
         }
+
+        this.clearAim();
 
         // Place stone
         this.board[row][col] = player;
@@ -380,6 +478,7 @@ class PenteGame {
     }
 
     reset() {
+        this.clearAim();
         this.clearBoard();
         // Alternate starting player: odd games = Player 1, even games = Player 2
         this.currentPlayer = this.gameNumber % 2 === 1 ? 1 : 2;
@@ -445,6 +544,10 @@ class PenteGame {
 
     set onGameOver(callback) {
         this.callbacks.onGameOver = callback;
+    }
+
+    set onAimChange(callback) {
+        this.callbacks.onAimChange = callback;
     }
 
     set onUpdate(callback) {

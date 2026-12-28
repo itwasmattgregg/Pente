@@ -356,6 +356,49 @@ input[aria-invalid='true'] {
   border: 2px solid #1a202c;
 }
 
+.cell.aim-line {
+  background: rgba(76, 81, 191, 0.14);
+}
+
+.cell.aim {
+  background: rgba(76, 81, 191, 0.3);
+  outline: 2px solid #4c51bf;
+  outline-offset: -1px;
+  z-index: 1;
+}
+
+/* Where a touch player is aiming; becomes a real stone on "Place stone" */
+.ghost-stone {
+  width: 80%;
+  height: 80%;
+  border-radius: 50%;
+  position: absolute;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.ghost-stone.black {
+  background: #1a202c;
+}
+
+.ghost-stone.white {
+  background: #f7fafc;
+  border: 2px dashed #1a202c;
+}
+
+.place-bar {
+  display: flex;
+  justify-content: center;
+  margin: -6px 0 16px;
+}
+
+.place-button {
+  width: 100%;
+  max-width: 481px;
+  min-height: 52px;
+  font-size: 17px;
+}
+
 /* Dot on the most recent stone */
 .last-move .stone::after {
   content: '';

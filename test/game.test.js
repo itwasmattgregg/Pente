@@ -250,3 +250,62 @@ test('a full board with no winner is a draw', () => {
   game.startNewGame();
   assert.strictEqual(game.currentPlayer, 2);
 });
+
+test('touch aiming: a tap aims without playing, confirming plays the stone', () => {
+  const game = new PenteGame();
+  game.setMyPlayerNumber(1);
+  const aims = [];
+  let moves = 0;
+  game.onAimChange = (aim) => aims.push(aim);
+  game.onMove = () => moves++;
+
+  assert.strictEqual(game.handleCellTap(9, 9), true);
+  assert.deepStrictEqual(game.aim, { row: 9, col: 9 });
+  assert.strictEqual(game.board[9][9], 0);
+  assert.strictEqual(moves, 0);
+
+  // Tapping elsewhere moves the aim
+  game.handleCellTap(4, 5);
+  assert.deepStrictEqual(game.aim, { row: 4, col: 5 });
+  assert.strictEqual(moves, 0);
+
+  assert.strictEqual(game.confirmAim(), true);
+  assert.strictEqual(game.board[4][5], 1);
+  assert.strictEqual(game.board[9][9], 0);
+  assert.strictEqual(game.aim, null);
+  assert.strictEqual(moves, 1);
+  assert.deepStrictEqual(aims, [{ row: 9, col: 9 }, { row: 4, col: 5 }, null]);
+});
+
+test('touch aiming: cannot aim when it is not possible to play there', () => {
+  const rejections = [];
+  const game = new PenteGame();
+  game.onRejectedClick = (reason) => rejections.push(reason);
+
+  game.handleCellTap(9, 9); // not connected
+  game.setMyPlayerNumber(2);
+  game.handleCellTap(9, 9); // black moves first
+  game.makeMove(9, 9, 1);
+  game.handleCellTap(9, 9); // occupied
+  assert.strictEqual(game.aim, null);
+  assert.deepStrictEqual(rejections, ['not-connected', 'not-your-turn', 'occupied']);
+
+  // Nothing to confirm
+  assert.strictEqual(game.confirmAim(), false);
+});
+
+test('touch aiming: the aim is dropped when the game moves on', () => {
+  const game = new PenteGame();
+  game.setMyPlayerNumber(1);
+
+  game.handleCellTap(3, 3);
+  game.startNewGame();
+  assert.strictEqual(game.aim, null);
+
+  game.gameNumber = 1;
+  game.reset();
+  game.handleCellTap(3, 3);
+  game.setMyPlayerNumber(null);
+  assert.strictEqual(game.aim, null);
+  assert.strictEqual(game.confirmAim(), false);
+});

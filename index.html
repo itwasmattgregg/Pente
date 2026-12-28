@@ -60,6 +60,7 @@
           <li><strong>Turns:</strong> Players alternate placing stones on the board. Player 1 (Black) goes first.</li>
           <li><strong>Captures:</strong> When you flank two adjacent opponent stones on both sides, they are removed and you score 1 capture (a pair counts as 1 capture).</li>
           <li><strong>Winning:</strong> Get 5 in a row (horizontal, vertical, or diagonal) OR capture 5 pairs to win!</li>
+          <li><strong>Touch screens:</strong> Tap a square to aim. A ghost stone shows where you will play. Tap another square to move it, then press "Place stone" to confirm.</li>
           <li id="keyboardHelp"><strong>Keyboard:</strong> Tab to the board, use the arrow keys, Home and End to move, and press Enter or Space to place a stone.</li>
         </ul>
       </div>
@@ -84,6 +85,10 @@
 
       <div class="board-container">
         <div id="gameBoard" role="grid" aria-label="Pente board, 19 by 19" aria-describedby="keyboardHelp"></div>
+      </div>
+
+      <div id="placeBar" class="place-bar" hidden>
+        <button type="button" id="placeStone" class="btn-primary place-button" disabled>Tap a square to aim</button>
       </div>
 
       <div role="status">
