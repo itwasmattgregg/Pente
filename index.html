@@ -8,9 +8,24 @@
       name="description"
       content="Play Pente, the five-in-a-row and capture board game, with a friend in your browser. Create a room, share the code and play over a direct WebRTC connection."
     />
+    <meta name="theme-color" content="#faf5e6" />
+    <link
+      rel="preload"
+      href="marketing/fonts/fraunces-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <header class="top">
+      <p class="mark">
+        <span class="mark-stones" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="mark-word" aria-hidden="true">Pente</span>
+      </p>
+      <p class="top-note">Five in a row, or five pairs taken</p>
+    </header>
     <main>
     <div class="container">
       <h1>🎮 Pente</h1>
@@ -53,7 +68,7 @@
       </div>
 
       <div class="rules-panel">
-        <h2><span aria-hidden="true">📖</span> How to Play</h2>
+        <h2>How to Play</h2>
         <ul>
           <li><strong>Getting Started:</strong> Click "Create Room" to start a game. Share the room code with your opponent. They click "Join Room" and enter the code. The person who joins goes first as Player 1 (Black).</li>
           <li><strong>Objective:</strong> Win by getting 5 stones in a row OR capturing 5 pairs (10 stones) of your opponent's stones.</li>
