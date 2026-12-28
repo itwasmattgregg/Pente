@@ -166,6 +166,15 @@ h2 {
   color: var(--ink-soft);
 }
 
+.invite-notice:not(:empty) {
+  margin-top: 12px;
+  padding: 10px 12px 10px 14px;
+  border-left: 5px solid var(--indigo);
+  background: var(--paper);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .field-error {
   color: var(--take);
   font-size: 14px;
@@ -307,15 +316,38 @@ input[aria-invalid='true'] {
   gap: 14px;
 }
 
-.room-id .btn-small {
+.invite-row {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.invite-link {
+  margin-top: 12px;
+}
+
+.room-id .btn-primary {
   background: var(--paper);
   border-color: var(--paper);
   color: var(--ink);
 }
 
-.room-id .btn-small:hover:not(:disabled) {
+.room-id .btn-primary:hover:not(:disabled) {
   background: #fff;
   border-color: #fff;
+}
+
+.room-id .btn-secondary {
+  background: transparent;
+  border-color: var(--paper);
+  color: var(--paper);
+}
+
+.room-id .btn-secondary:hover:not(:disabled) {
+  background: var(--paper);
+  color: var(--ink);
 }
 
 .room-id :focus-visible {
