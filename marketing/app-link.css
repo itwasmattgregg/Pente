@@ -1,0 +1,22 @@
+/* Link from the game page to the About page. Loaded by index.html only. */
+.about-link {
+  display: block;
+  width: fit-content;
+  margin: -10px 0 -6px auto;
+  padding: 4px 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #4c51bf;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.about-link:hover {
+  color: #1a202c;
+}
+
+.about-link:focus-visible {
+  outline: 3px solid #4c51bf;
+  outline-offset: 2px;
+  border-radius: 3px;
+}
