@@ -127,7 +127,6 @@ describe('vercel.json', () => {
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'X-Frame-Options': 'DENY',
-      'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
     });
     assert.ok(csp);
     for (const feature of ['camera', 'microphone', 'geolocation']) {

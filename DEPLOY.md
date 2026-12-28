@@ -101,7 +101,7 @@ The attribute takes priority over `WS_SERVER_URL`, so remove it when you are don
 `vercel.json` sets security headers on every route, including a strict Content-Security-Policy (CSP). It only allows scripts, styles and fonts served from the site itself, and blocks inline `<script>` and `<style>` blocks and `style=""` attributes. If you later add a third-party script, style or font, or any inline code, the CSP in `vercel.json` must be changed to allow it.
 
 - `connect-src` allows any `ws:`/`wss:` host because the signaling server's address is different for each deployment. You can narrow it to your own server's URL.
-- `Strict-Transport-Security` includes subdomains. If you use a custom domain, make sure its subdomains also support HTTPS.
+- `Strict-Transport-Security` is not set here because Vercel already sends it for every deployment.
 
 These headers are applied by Vercel only. If you host the frontend elsewhere, configure them there.
 
