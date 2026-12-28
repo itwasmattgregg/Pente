@@ -35,9 +35,7 @@
   display: none !important;
 }
 
-.visually-hidden,
-.container > h1 {
-  /* The visible name is the wordmark in the top bar */
+.visually-hidden {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -75,6 +73,8 @@ body {
 }
 
 .mark {
+  font-size: inherit;
+  font-weight: inherit;
   display: inline-flex;
   align-items: center;
   gap: 12px;
@@ -99,12 +99,9 @@ body {
   letter-spacing: -0.02em;
 }
 
-.top-note {
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
+.top .about-link {
+  margin: 0;
+  padding: 10px 2px;
   text-align: right;
 }
 
@@ -609,10 +606,6 @@ input[aria-invalid='true'] {
 @media (max-width: 600px) {
   .top {
     padding: 0 16px;
-  }
-
-  .top-note {
-    display: none;
   }
 
   main {
