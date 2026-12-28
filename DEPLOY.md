@@ -108,13 +108,31 @@ These headers are applied by Vercel only. If you host the frontend elsewhere, co
 
 ### Optional: TURN relay
 
-By default the game uses only STUN, so players on strict networks (some mobile carriers, offices and schools) may be unable to connect. To add a relay, run a TURN server that supports shared-secret credentials, such as [coturn](https://github.com/coturn/coturn) with `use-auth-secret`, `static-auth-secret=<secret>` and `realm=<your domain>`. Then set these environment variables in **Vercel** (not on the signaling server) and redeploy:
+By default the game uses only STUN, so players on strict networks (some mobile carriers, offices and schools) may be unable to connect. A TURN relay carries the game for those players. It stays off until you configure one of the two options below in **Vercel** (not on the signaling server) and redeploy.
+
+**Option A: Cloudflare Realtime TURN**
+
+1. In the Cloudflare dashboard go to **Realtime > TURN Server** and create a TURN key.
+2. Copy the **TURN key ID** and the **TURN key secret**. The secret is shown only once; if you lose it, create a new key.
+3. In Vercel (Settings > Environment Variables) add `CLOUDFLARE_TURN_KEY_ID` and `CLOUDFLARE_TURN_KEY_SECRET`, then redeploy.
+
+Cloudflare bills relayed traffic by the gigabyte (see its pricing page). The key secret stays on the server; players only ever receive credentials that expire.
+
+**Option B: your own relay with a shared secret**
+
+Run a TURN server that supports shared-secret credentials, such as [coturn](https://github.com/coturn/coturn) with `use-auth-secret`, `static-auth-secret=<secret>` and `realm=<your domain>`, and set:
 
 - `TURN_URLS`: a comma-separated list such as `turn:turn.example.com:3478,turns:turn.example.com:5349?transport=tcp`
 - `TURN_SECRET`: the same shared secret as on the relay
-- `TURN_TTL_SECONDS` (optional): how long each credential is valid, from 60 to 86400 (default 3600)
 
-To check it, open `/api/ice` on your site: it should list your URLs with a username and credential, or `{"iceServers":[]}` when TURN is off. The secret never leaves the server, but the game has no logins, so anyone can request a temporary credential: also set limits on the relay itself (in coturn: `user-quota`, `total-quota` and `max-bps`). Hosted services that issue credentials through their own API, or that give a fixed username and password, need a change to `api/ice.js`. This has been tested without a real relay only.
+Set quotas on the relay itself (in coturn: `user-quota`, `total-quota` and `max-bps`).
+
+**Both options**
+
+- `TURN_TTL_SECONDS` (optional): how long each credential is valid, from 60 to 86400 (default 3600).
+- To check it, open `/api/ice` on your site: it should list `turn:` addresses with a username and credential, or `{"iceServers":[]}` when TURN is off or the relay could not be reached.
+- The game has no logins, so anyone who visits the site can obtain a temporary credential. Expiry limits misuse but does not prevent it. Requests made from other websites are refused.
+- Neither option has been tested against a real relay from this repository's test suite.
 
 ## Option 2: Deploy Everything to Railway/Render
 
@@ -139,7 +157,7 @@ For a serverless approach, you could use:
 
 ### Frontend (Vercel)
 - `WS_SERVER_URL` (required): WebSocket server URL (e.g., `wss://your-server.example`)
-- `TURN_URLS`, `TURN_SECRET`, `TURN_TTL_SECONDS` (optional): see [Optional: TURN relay](#optional-turn-relay)
+- `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_KEY_SECRET`, or `TURN_URLS`, `TURN_SECRET`; and `TURN_TTL_SECONDS` (all optional): see [Optional: TURN relay](#optional-turn-relay)
 
 ### Backend (Railway/Render)
 - `PORT`: Server port (usually auto-assigned)
