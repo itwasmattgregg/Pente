@@ -1,6 +1,8 @@
 const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert');
-const { install, settle, sockets, peers, FakeWebSocket, FakeDataChannel } = require('./webrtc-fakes.js');
+const {
+    install, installFetch, settle, sockets, peers, FakeWebSocket, FakeDataChannel, FakePeerConnection
+} = require('./webrtc-fakes.js');
 const { WebRTCManager } = require('../webrtc.js');
 
 const originalConsole = { warn: console.warn, error: console.error };
@@ -367,4 +369,242 @@ test('sending is guarded when the socket is closing or gone, and disconnect is i
     assert.strictEqual(manager.getMyPlayerNumber(), null);
     assert.deepStrictEqual(log.connection, [false]);
     assert.deepStrictEqual(log.status[log.status.length - 1], ['Disconnected', 'disconnected']);
+});
+
+// TURN configuration from /api/ice
+
+const STUN = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
+const TURN = { urls: ['turn:turn.test:3478'], username: '1700003600', credential: 'c2lnbmF0dXJl' };
+
+// Attempt whose server connection is open while the /api/ice request is still pending
+function startWithFetch(method) {
+    const requests = installFetch();
+    const setup = createManager();
+    setup.manager[method]('ABC123');
+    const ws = sockets[sockets.length - 1];
+    ws.open();
+    return { ...setup, ws, requests };
+}
+
+const sentTypes = (ws) => ws.sent.map((message) => message.type);
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('ICE: without a usable answer exactly the two STUN servers are used', async () => {
+    const answers = [
+        (request) => request.respondWith({ ok: false, status: 404, json: async () => { throw new Error('unused'); } }),
+        (request) => request.reject(new TypeError('Failed to fetch')),
+        (request) => request.respondWith({ ok: true, json: async () => { throw new SyntaxError('not JSON'); } }),
+        (request) => request.respond({ iceServers: [] })
+    ];
+    for (const answer of answers) {
+        const { ws, log, requests } = startWithFetch('createRoom');
+        ws.receive({ type: 'room-created' });
+        assert.strictEqual(requests[0].url, '/api/ice');
+        answer(requests[0]);
+        await settle();
+        assert.deepStrictEqual(peers.pop().configuration, { iceServers: STUN });
+        assert.deepStrictEqual(log.errors, []);
+        assert.strictEqual(lastState(log), 'connecting');
+    }
+});
+
+test('ICE: a TURN entry is added after the STUN servers', async () => {
+    const { ws, requests } = startWithFetch('createRoom');
+    requests[0].respond({ iceServers: [TURN], ttl: 3600 });
+    await settle();
+    ws.receive({ type: 'room-created' });
+    assert.deepStrictEqual(peers[0].configuration, { iceServers: [...STUN, TURN] });
+    assert.strictEqual(requests.length, 1);
+});
+
+test('ICE: malformed answers and entries are ignored', () => {
+    const { manager } = createManager();
+    const parse = (config) => manager.parseIceConfig(config).iceServers;
+    for (const config of [null, undefined, 42, 'text', [], {}, { iceServers: {} }, { iceServers: 'turn:a' }]) {
+        assert.deepStrictEqual(parse(config), []);
+    }
+    const bad = [
+        null, 'turn:a', 5, {}, [], { urls: [] }, { ...TURN, urls: 7 }, { ...TURN, urls: ['turn:a', null] },
+        { ...TURN, urls: 'https://a' }, { ...TURN, urls: ['turn:a', 'javascript:b'] }, { ...TURN, urls: 'turn:' },
+        { ...TURN, username: 5 }, { ...TURN, credential: {} }, { urls: 'turn:a' }, { urls: 'stun:a', username: 5 }
+    ];
+    assert.deepStrictEqual(parse({ iceServers: [...bad, { ...TURN, extra: 1 }, { urls: 'stun:a' }] }),
+        [TURN, { urls: 'stun:a' }]);
+    assert.strictEqual(parse({ iceServers: Array(20).fill(TURN) }).length, 4);
+});
+
+test('ICE: an entry the browser rejects falls back to STUN only', async () => {
+    FakePeerConnection.rejectTurn = true;
+    const { ws, log, requests } = startWithFetch('createRoom');
+    ws.receive({ type: 'room-created' });
+    requests[0].respond({ iceServers: [TURN], ttl: 3600 });
+    await settle();
+    assert.deepStrictEqual(peers[0].configuration, { iceServers: STUN });
+    assert.deepStrictEqual(log.errors, []);
+});
+
+test('ICE: a request that never settles only delays the attempt until the timeout', async () => {
+    window.fetch = () => new Promise(() => {}); // ignores the abort signal too
+    const { manager, log } = createManager();
+    manager.iceTimeoutMs = 20;
+    manager.createRoom('ABC123');
+    sockets[0].open();
+    sockets[0].receive({ type: 'room-created' });
+    await settle();
+    assert.strictEqual(peers.length, 0);
+    await wait(60);
+    assert.deepStrictEqual(peers[0].configuration, { iceServers: STUN });
+    assert.deepStrictEqual(log.errors, []);
+});
+
+test('ICE: a response body that never arrives times out too', async () => {
+    window.fetch = async () => ({ ok: true, json: () => new Promise(() => {}) });
+    const { manager } = createManager();
+    manager.iceTimeoutMs = 20;
+    manager.joinRoom('ABC123');
+    sockets[0].open();
+    sockets[0].receive({ type: 'room-joined' });
+    await wait(60);
+    assert.strictEqual(peers.length, 1);
+});
+
+test('ICE: creator handles a peer-joined that arrived during the request', async () => {
+    const { ws, manager, requests } = startWithFetch('createRoom');
+    ws.receive({ type: 'room-created' });
+    ws.receive({ type: 'peer-joined' });
+    await settle();
+    assert.strictEqual(peers.length, 0);
+    requests[0].respond({ iceServers: [TURN], ttl: 3600 });
+    await settle();
+    assert.strictEqual(peers.length, 1);
+    assert.deepStrictEqual(sentTypes(ws), ['create', 'offer']);
+    assert.strictEqual(manager.getMyPlayerNumber(), 2);
+});
+
+test('ICE: joiner handles an offer and candidates that arrived during the request', async () => {
+    const { ws, requests } = startWithFetch('joinRoom');
+    ws.receive({ type: 'room-joined' });
+    ws.receive({ type: 'offer', offer: { type: 'offer', sdp: 'fake' } });
+    ws.receive({ type: 'ice-candidate', candidate: { candidate: 'one' } });
+    ws.receive({ type: 'ice-candidate', candidate: { candidate: 'two' } });
+    await settle();
+    assert.strictEqual(peers.length, 0);
+    requests[0].respond({ iceServers: [TURN], ttl: 3600 });
+    await settle();
+    assert.deepStrictEqual(sentTypes(ws), ['join', 'answer']);
+    assert.deepStrictEqual(peers[0].candidates.map(({ candidate }) => candidate), ['one', 'two']);
+});
+
+test('ICE: an opponent who joins and leaves during the request leaves the creator waiting', async () => {
+    const { ws, log, requests } = startWithFetch('createRoom');
+    for (const type of ['room-created', 'peer-joined', 'peer-disconnected', 'peer-joined']) {
+        ws.receive({ type });
+    }
+    requests[0].reject(new Error('nope'));
+    await settle();
+    assert.deepStrictEqual(peers.map((pc) => pc.closed), [true, false]);
+    assert.deepStrictEqual(sentTypes(ws), ['create', 'offer']);
+    assert.deepStrictEqual(log.errors, []);
+});
+
+test('ICE: a server error is reported without waiting for the request', () => {
+    const { ws, log, requests } = startWithFetch('joinRoom');
+    ws.receive({ type: 'error', error: 'Room does not exist' });
+    assert.deepStrictEqual(log.errors, ['Room does not exist']);
+    assert.strictEqual(requests[0].signal.aborted, true);
+});
+
+test('ICE: a teardown during the request leaves no peer connection behind', async () => {
+    const { ws, manager, log, requests } = startWithFetch('createRoom');
+    ws.receive({ type: 'room-created' });
+    ws.receive({ type: 'peer-joined' });
+    requests[0].respond({ iceServers: [TURN], ttl: 3600 }); // answered, but not processed yet
+    manager.disconnect();
+    const statusCount = log.status.length;
+    await settle();
+    assert.strictEqual(requests[0].signal.aborted, true);
+    assert.strictEqual(peers.length, 0);
+    assert.strictEqual(log.status.length, statusCount);
+    assert.strictEqual(manager.getMyPlayerNumber(), null);
+});
+
+test('ICE: a stale answer does not affect the attempt that replaced it', async () => {
+    const { ws, manager, requests } = startWithFetch('createRoom');
+    ws.receive({ type: 'room-created' });
+    requests[0].respond({ iceServers: [TURN], ttl: 3600 });
+    manager.joinRoom('NEW123');
+    sockets[1].open();
+    sockets[1].receive({ type: 'room-joined' });
+    await settle();
+    assert.strictEqual(peers.length, 0);
+    requests[1].respond({ iceServers: [] });
+    await settle();
+    assert.strictEqual(peers.length, 1);
+    assert.deepStrictEqual(peers[0].configuration, { iceServers: STUN });
+    assert.strictEqual(manager.getMyPlayerNumber(), 1);
+});
+
+test('ICE: old credentials are refreshed when an opponent finally joins', async (t) => {
+    const { ws, requests, log } = startWithFetch('createRoom');
+    ws.receive({ type: 'room-created' });
+    requests[0].respond({ iceServers: [TURN], ttl: 3600 });
+    await settle();
+
+    const later = Date.now() + 2 * 3600 * 1000;
+    t.mock.method(Date, 'now', () => later);
+    ws.receive({ type: 'peer-joined' });
+    await settle();
+    assert.strictEqual(requests.length, 2);
+    assert.deepStrictEqual(sentTypes(ws), ['create']);
+    const fresh = { ...TURN, username: '1700009999' };
+    requests[1].respond({ iceServers: [fresh], ttl: 3600 });
+    await settle();
+    assert.deepStrictEqual(peers.map((pc) => pc.closed), [true, false]);
+    assert.deepStrictEqual(peers[1].configuration, { iceServers: [...STUN, fresh] });
+    assert.deepStrictEqual(sentTypes(ws), ['create', 'offer']);
+    assert.deepStrictEqual(log.errors, []);
+});
+
+test('ICE: a failed refresh still sends the offer', async (t) => {
+    const { ws, requests } = startWithFetch('createRoom');
+    ws.receive({ type: 'room-created' });
+    requests[0].respond({ iceServers: [TURN], ttl: 3600 });
+    await settle();
+    const later = Date.now() + 2 * 3600 * 1000;
+    t.mock.method(Date, 'now', () => later);
+    ws.receive({ type: 'peer-joined' });
+    requests[1].reject(new Error('nope'));
+    await settle();
+    assert.strictEqual(requests.length, 2);
+    assert.strictEqual(peers.length, 1);
+    assert.deepStrictEqual(sentTypes(ws), ['create', 'offer']);
+});
+
+test('ICE: without a relay nothing is refreshed, however long the wait', async (t) => {
+    const { ws, requests } = startWithFetch('createRoom');
+    ws.receive({ type: 'room-created' });
+    requests[0].respond({ iceServers: [] });
+    await settle();
+    t.mock.method(Date, 'now', () => 1e15);
+    ws.receive({ type: 'peer-joined' });
+    await settle();
+    assert.strictEqual(requests.length, 1);
+    assert.deepStrictEqual(sentTypes(ws), ['create', 'offer']);
+});
+
+test('ICE: credentials are never logged', async () => {
+    const logged = [];
+    for (const method of ['warn', 'error']) {
+        console[method] = (...args) => logged.push(args.map(String).join(' '));
+    }
+    FakePeerConnection.rejectTurn = true;
+    const first = startWithFetch('createRoom');
+    first.ws.receive({ type: 'room-created' });
+    first.requests[0].respond({ iceServers: [TURN], ttl: 3600 });
+    await settle();
+    const second = startWithFetch('createRoom');
+    second.requests[0].reject(new SyntaxError(`Unexpected token in ${TURN.credential}`));
+    await settle();
+    assert.strictEqual(logged.length, 2);
+    assert.ok(!logged.join().includes(TURN.credential));
 });
