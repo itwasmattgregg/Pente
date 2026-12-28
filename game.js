@@ -8,61 +8,156 @@ class PenteGame {
         this.wins = { 1: 0, 2: 0 }; // Track overall wins per player
         this.gameNumber = 1; // Track which game we're on (for alternating starting player)
         this.gameOver = false;
+        this.winner = null; // 1 or 2 once somebody has won
         this.callbacks = {
             onMove: null,
             onGameOver: null,
-            onUpdate: null
+            onUpdate: null,
+            onRejectedClick: null
         };
-        
+
+        // Rendering is optional so the rules can run (and be tested) without a DOM
+        this.boardEl = typeof document !== 'undefined' ? document.getElementById('gameBoard') : null;
+        this.cells = []; // cells[row][col] -> element
+        this.focusPosition = { row: 9, col: 9 }; // The board's single tab stop
+        this.lastMove = null; // { row, col } of the most recent stone
+
         this.initBoard();
     }
 
     setMyPlayerNumber(playerNumber) {
         this.myPlayerNumber = playerNumber;
-        console.log(`I am Player ${playerNumber} (${playerNumber === 1 ? 'Black' : 'White'})`);
         if (this.callbacks.onUpdate) {
             this.callbacks.onUpdate(this.getGameState());
         }
     }
 
     initBoard() {
-        const boardEl = document.getElementById('gameBoard');
-        boardEl.innerHTML = '';
-        // Don't set inline styles - let CSS handle the sizing to prevent layout shifts
+        if (!this.boardEl) {
+            return;
+        }
+
+        this.boardEl.textContent = '';
+        // Sizing is left to CSS to prevent layout shifts
 
         for (let row = 0; row < this.boardSize; row++) {
+            const rowEl = document.createElement('div');
+            rowEl.className = 'board-row';
+            rowEl.setAttribute('role', 'row');
+            this.cells[row] = [];
+
             for (let col = 0; col < this.boardSize; col++) {
                 const cell = document.createElement('div');
                 cell.className = 'cell';
                 cell.dataset.row = row;
                 cell.dataset.col = col;
+                cell.setAttribute('role', 'gridcell');
+                cell.tabIndex = -1;
                 cell.addEventListener('click', () => this.handleCellClick(row, col));
-                boardEl.appendChild(cell);
+                cell.addEventListener('focus', () => this.setFocusPosition(row, col));
+                rowEl.appendChild(cell);
+                this.cells[row][col] = cell;
+                this.updateCellLabel(row, col);
             }
+
+            this.boardEl.appendChild(rowEl);
+        }
+
+        this.setFocusPosition(this.focusPosition.row, this.focusPosition.col);
+        this.boardEl.addEventListener('keydown', (event) => this.handleKeyDown(event));
+    }
+
+    // Roving tabindex: exactly one cell can be reached with Tab
+    setFocusPosition(row, col) {
+        this.cells[this.focusPosition.row][this.focusPosition.col].tabIndex = -1;
+        this.focusPosition = { row, col };
+        this.cells[row][col].tabIndex = 0;
+    }
+
+    focusBoard() {
+        if (this.boardEl) {
+            this.cells[this.focusPosition.row][this.focusPosition.col].focus();
         }
     }
 
+    handleKeyDown(event) {
+        if (event.ctrlKey || event.altKey || event.metaKey) {
+            return;
+        }
+
+        const last = this.boardSize - 1;
+        let { row, col } = this.focusPosition;
+
+        switch (event.key) {
+            case 'ArrowUp':
+                row = Math.max(0, row - 1);
+                break;
+            case 'ArrowDown':
+                row = Math.min(last, row + 1);
+                break;
+            case 'ArrowLeft':
+                col = Math.max(0, col - 1);
+                break;
+            case 'ArrowRight':
+                col = Math.min(last, col + 1);
+                break;
+            case 'Home':
+                col = 0;
+                break;
+            case 'End':
+                col = last;
+                break;
+            case 'Enter':
+            case ' ':
+                event.preventDefault();
+                if (!event.repeat) {
+                    this.handleCellClick(row, col);
+                }
+                return;
+            default:
+                return;
+        }
+
+        event.preventDefault();
+        this.cells[row][col].focus();
+    }
+
     handleCellClick(row, col) {
-        if (this.gameOver || this.board[row][col] !== 0) {
-            return;
-        }
-
-        // Only allow moves if it's my turn and I'm assigned a player number
+        let rejection = null;
         if (this.myPlayerNumber === null) {
-            console.log('Waiting for player assignment...');
-            return;
+            rejection = 'not-connected';
+        } else if (this.gameOver) {
+            rejection = 'game-over';
+        } else if (this.currentPlayer !== this.myPlayerNumber) {
+            rejection = 'not-your-turn';
+        } else if (this.board[row][col] !== 0) {
+            rejection = 'occupied';
         }
 
-        if (this.currentPlayer !== this.myPlayerNumber) {
-            console.log(`Not your turn! Current player: ${this.currentPlayer}, You are: ${this.myPlayerNumber}`);
+        if (rejection) {
+            if (this.callbacks.onRejectedClick) {
+                this.callbacks.onRejectedClick(rejection);
+            }
             return;
         }
 
         this.makeMove(row, col, this.currentPlayer);
     }
 
+    // Moves can come from the other player's browser, so everything is validated here.
+    // Returns false and changes nothing if the move is not legal.
+    isLegalMove(row, col, player) {
+        return !this.gameOver &&
+            Number.isInteger(row) &&
+            Number.isInteger(col) &&
+            this.isValidPosition(row, col) &&
+            (player === 1 || player === 2) &&
+            player === this.currentPlayer &&
+            this.board[row][col] === 0;
+    }
+
     makeMove(row, col, player) {
-        if (this.gameOver || this.board[row][col] !== 0) {
+        if (!this.isLegalMove(row, col, player)) {
             return false;
         }
 
@@ -73,23 +168,27 @@ class PenteGame {
         // Check for captures
         const captured = this.checkAndPerformCaptures(row, col, player);
         // Each capture is a pair of 2 stones, so divide by 2 to get the number of pairs
-        this.captures[player] += captured.length / 2;
+        const capturedPairs = captured.length / 2;
+        this.captures[player] += capturedPairs;
 
         // Check win conditions
-        let isWin = false;
         let winReason = null;
-        
+
         if (this.checkFiveInRow(row, col, player)) {
-            this.gameOver = true;
-            isWin = true;
             winReason = 'five-in-row';
         }
 
         if (this.captures[player] >= 5) {
-            this.gameOver = true;
-            isWin = true;
             winReason = 'captures';
         }
+
+        const isDraw = !winReason && this.isBoardFull();
+
+        if (winReason) {
+            this.winner = player;
+            this.wins[player]++;
+        }
+        this.gameOver = Boolean(winReason) || isDraw;
 
         // Switch player (even if game is over, for consistency)
         this.currentPlayer = this.currentPlayer === 1 ? 2 : 1;
@@ -97,27 +196,42 @@ class PenteGame {
         // Always notify callbacks about the move (even if it's a winning move)
         // This ensures the other player receives the move
         if (this.callbacks.onMove) {
-            this.callbacks.onMove(row, col, player, isWin, winReason);
+            this.callbacks.onMove(row, col, player, capturedPairs);
         }
-        
+
         // Update UI
         if (this.callbacks.onUpdate) {
             this.callbacks.onUpdate(this.getGameState());
         }
 
-        // If it's a win, increment wins and notify the game over callback
-        if (isWin) {
-            this.wins[player]++;
-            if (this.callbacks.onGameOver) {
-                this.callbacks.onGameOver(player, winReason);
-            }
-            // Update UI with new win counts
-            if (this.callbacks.onUpdate) {
-                this.callbacks.onUpdate(this.getGameState());
-            }
+        if (this.gameOver && this.callbacks.onGameOver) {
+            this.callbacks.onGameOver(winReason ? player : null, winReason || 'draw');
         }
 
         return true;
+    }
+
+    // Apply a move received from the other player: it may only be their own move.
+    applyRemoteMove(row, col, player) {
+        if (this.myPlayerNumber === null || player === this.myPlayerNumber) {
+            return false;
+        }
+        return this.makeMove(row, col, player);
+    }
+
+    // Apply a "new game" request from the other player. Only valid once this game is
+    // over and for the very next game, so a peer can't wipe a game in progress and
+    // both players clicking "New Game" at the same time only starts one game.
+    applyRemoteReset(gameNumber) {
+        if (!this.gameOver || gameNumber !== this.gameNumber + 1) {
+            return false;
+        }
+        this.startNewGame();
+        return true;
+    }
+
+    isBoardFull() {
+        return this.board.every(row => row.every(cell => cell !== 0));
     }
 
     checkAndPerformCaptures(row, col, player) {
@@ -210,37 +324,81 @@ class PenteGame {
         return row >= 0 && row < this.boardSize && col >= 0 && col < this.boardSize;
     }
 
-    renderMove(row, col, player) {
-        const cell = document.querySelector(`[data-row="${row}"][data-col="${col}"]`);
-        if (cell) {
-            const stone = document.createElement('div');
-            stone.className = `stone ${player === 1 ? 'black' : 'white'}`;
-            cell.appendChild(stone);
+    updateCellLabel(row, col) {
+        const contents = ['empty', 'black stone', 'white stone'][this.board[row][col]];
+        const isLast = this.lastMove && this.lastMove.row === row && this.lastMove.col === col;
+        this.cells[row][col].setAttribute(
+            'aria-label',
+            `Row ${row + 1}, column ${col + 1}, ${contents}${isLast ? ', last move' : ''}`
+        );
+    }
+
+    // Mark the most recent stone (or none, when position is null)
+    setLastMove(position) {
+        const previous = this.lastMove;
+        this.lastMove = position;
+        if (!this.boardEl) {
+            return;
+        }
+        for (const spot of [previous, position]) {
+            if (spot) {
+                this.cells[spot.row][spot.col].classList.toggle('last-move', spot === position);
+                this.updateCellLabel(spot.row, spot.col);
+            }
         }
     }
 
+    renderMove(row, col, player) {
+        if (this.boardEl) {
+            const stone = document.createElement('div');
+            stone.className = `stone ${player === 1 ? 'black' : 'white'}`;
+            this.cells[row][col].appendChild(stone);
+        }
+        this.setLastMove({ row, col });
+    }
+
     removeStone(row, col) {
-        const cell = document.querySelector(`[data-row="${row}"][data-col="${col}"]`);
-        if (cell) {
-            const stone = cell.querySelector('.stone');
-            if (stone) {
-                stone.remove();
+        if (!this.boardEl) {
+            return;
+        }
+        const stone = this.cells[row][col].querySelector('.stone');
+        if (stone) {
+            stone.remove();
+        }
+        this.updateCellLabel(row, col);
+    }
+
+    clearBoard() {
+        this.board = Array(this.boardSize).fill(null).map(() => Array(this.boardSize).fill(0));
+        this.setLastMove(null);
+        // Reuse the existing cells so keyboard focus on the board is not lost
+        for (let row = 0; row < this.cells.length; row++) {
+            for (let col = 0; col < this.boardSize; col++) {
+                this.removeStone(row, col);
             }
         }
     }
 
     reset() {
-        this.board = Array(this.boardSize).fill(null).map(() => Array(this.boardSize).fill(0));
+        this.clearBoard();
         // Alternate starting player: odd games = Player 1, even games = Player 2
         this.currentPlayer = this.gameNumber % 2 === 1 ? 1 : 2;
         this.captures = { 1: 0, 2: 0 };
         this.gameOver = false;
+        this.winner = null;
         // Keep myPlayerNumber and wins - don't reset them
-        this.initBoard();
-        
+
         if (this.callbacks.onUpdate) {
             this.callbacks.onUpdate(this.getGameState());
         }
+    }
+
+    // Start from scratch with a newly connected opponent, so both sides always agree
+    startSession(playerNumber) {
+        this.myPlayerNumber = playerNumber;
+        this.wins = { 1: 0, 2: 0 };
+        this.gameNumber = 1;
+        this.reset();
     }
 
     startNewGame() {
@@ -272,19 +430,13 @@ class PenteGame {
             captures: { ...this.captures },
             wins: { ...this.wins },
             gameNumber: this.gameNumber,
-            gameOver: this.gameOver
+            gameOver: this.gameOver,
+            winner: this.winner
         };
     }
 
     getWins() {
         return { ...this.wins };
-    }
-
-    setWins(wins) {
-        this.wins = { ...wins };
-        if (this.callbacks.onUpdate) {
-            this.callbacks.onUpdate(this.getGameState());
-        }
     }
 
     set onMove(callback) {
@@ -298,5 +450,12 @@ class PenteGame {
     set onUpdate(callback) {
         this.callbacks.onUpdate = callback;
     }
+
+    set onRejectedClick(callback) {
+        this.callbacks.onRejectedClick = callback;
+    }
 }
 
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { PenteGame };
+}
