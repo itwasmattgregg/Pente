@@ -1,0 +1,7 @@
+# Files the static frontend and api/ function do not need.
+# A leading slash matches at the project root only.
+/server.js
+/test
+/README.md
+/DEPLOY.md
+/node_modules
