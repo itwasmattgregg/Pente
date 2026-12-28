@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pente: five in a row, or five pairs taken</title>
+    <meta
+      name="description"
+      content="Pente is a two-player board game of placing stones and capturing them. Open a room, share a six-character code and play a friend directly, browser to browser. No account, nothing to install."
+    />
+    <meta name="theme-color" content="#faf5e6" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Pente: five in a row, or five pairs taken" />
+    <meta
+      property="og:description"
+      content="A two-player board game in your browser. Share a room code and play a friend directly. No account, nothing to install."
+    />
+    <link rel="icon" href="marketing/favicon.svg" type="image/svg+xml" />
+    <link
+      rel="preload"
+      href="marketing/fonts/fraunces-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="marketing/about.css" />
+    <script src="marketing/about.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="top">
+      <a class="mark" href="about.html" aria-label="Pente, about page">
+        <span class="mark-stones" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="mark-word">Pente</span>
+      </a>
+      <nav aria-label="Page">
+        <a href="#rules">Rules</a>
+        <a class="nav-connect" href="#connect">How it connects</a>
+        <a class="nav-play" href="./">Play</a>
+      </nav>
+    </header>
+
+    <nav class="rail" aria-label="Sections">
+      <ol>
+        <li><a href="#one"><span class="rail-dot" aria-hidden="true"></span><span class="rail-label">1. One stone a turn</span></a></li>
+        <li><a href="#two"><span class="rail-dot" aria-hidden="true"></span><span class="rail-label">2. Flank two, take two</span></a></li>
+        <li><a href="#three"><span class="rail-dot" aria-hidden="true"></span><span class="rail-label">3. Two ways to win</span></a></li>
+        <li><a href="#connect"><span class="rail-dot" aria-hidden="true"></span><span class="rail-label">4. A room code, not a lobby</span></a></li>
+        <li><a href="#play"><span class="rail-dot" aria-hidden="true"></span><span class="rail-label">5. Your move</span></a></li>
+      </ol>
+    </nav>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">A two-player board game, in your browser</p>
+          <h1 id="hero-title">
+            Five in a row.
+            <em>Or five pairs taken.</em>
+          </h1>
+          <p class="lede">
+            Pente is a game of placing stones and stealing them. Open a room,
+            send a friend the six-character code, and play move for move over a
+            direct connection. No account. Nothing to install.
+          </p>
+          <p class="actions">
+            <a class="btn" href="./">Play a friend <span aria-hidden="true">&rarr;</span></a>
+            <a class="text-link" href="#rules">Learn it in five steps</a>
+          </p>
+        </div>
+
+        <div class="hero-board">
+          <div
+            class="board"
+            id="demoBoard"
+            data-cols="13"
+            data-rows="11"
+            role="img"
+            aria-label="A scripted example game. Black and White trade stones, Black captures a pair of white stones by flanking them, then lines up five in a row to win."
+          ></div>
+          <div class="demo-bar">
+            <p class="demo-caption" id="demoCaption" aria-hidden="true">Scripted example game</p>
+            <button class="demo-toggle" id="demoToggle" type="button" hidden>Pause</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="rules" class="anchor"></div>
+
+      <section class="beat" id="one" aria-labelledby="one-title">
+        <p class="numeral" aria-hidden="true">1</p>
+        <div class="beat-body">
+          <h2 id="one-title">One stone a turn.</h2>
+          <p>
+            Two players, one 19&times;19 board. You take turns placing a single
+            stone on any empty square. Black opens. Stones never move once
+            they are down. They can only be taken.
+          </p>
+          <div class="turns" aria-hidden="true"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i></div>
+        </div>
+      </section>
+
+      <section class="beat beat-flip" id="two" aria-labelledby="two-title">
+        <p class="numeral" aria-hidden="true">2</p>
+        <div class="beat-body">
+          <h2 id="two-title">Flank two, take two.</h2>
+          <p>
+            Trap exactly two neighbouring enemy stones between two of your own,
+            along a row, a column or a diagonal, and they come off the board.
+            That is one capture.
+          </p>
+          <p class="aside">
+            Only the player who just moved captures. Setting your own stone
+            down between two of theirs is safe.
+          </p>
+        </div>
+        <div class="puzzle" data-puzzle="capture">
+          <p class="puzzle-ask" id="pz1-ask"><strong>Try it.</strong> You are Black. Take the white pair.</p>
+          <div class="board board-small" data-cols="7" data-rows="7" role="group" aria-labelledby="pz1-ask"></div>
+          <p class="puzzle-say" role="status" aria-live="polite"></p>
+          <button class="puzzle-reset" type="button" hidden>Reset</button>
+        </div>
+      </section>
+
+      <section class="beat" id="three" aria-labelledby="three-title">
+        <p class="numeral" aria-hidden="true">3</p>
+        <div class="beat-body">
+          <h2 id="three-title">Two ways to win.</h2>
+          <p>
+            Line up five of your stones in any direction, or capture five
+            pairs. Whichever comes first ends the game, so every move is two
+            questions at once: what does this build, and what does it leave
+            open to be taken?
+          </p>
+          <div class="tally" aria-hidden="true">
+            <span><i></i><i></i></span><span><i></i><i></i></span><span><i></i><i></i></span><span><i></i><i></i></span><span><i></i><i></i></span>
+          </div>
+          <p class="tally-note">Five captured pairs. Ten stones. Game over.</p>
+        </div>
+        <div class="puzzle" data-puzzle="five">
+          <p class="puzzle-ask" id="pz2-ask"><strong>Try it.</strong> You are Black. Finish the five.</p>
+          <div class="board board-small" data-cols="7" data-rows="7" role="group" aria-labelledby="pz2-ask"></div>
+          <p class="puzzle-say" role="status" aria-live="polite"></p>
+          <button class="puzzle-reset" type="button" hidden>Reset</button>
+        </div>
+      </section>
+
+      <section class="connect" id="connect" aria-labelledby="connect-title">
+        <p class="numeral" aria-hidden="true">4</p>
+        <div class="connect-head">
+          <h2 id="connect-title">A room code, not a lobby.</h2>
+          <p>
+            There is nobody to match you with and nothing to sign up for. You
+            bring the friend. Pente connects your two browsers and gets out of
+            the way.
+          </p>
+        </div>
+
+        <ol class="steps">
+          <li>
+            <h3>Create a room</h3>
+            <p>You get a six-character code.</p>
+            <p class="code" aria-hidden="true"><span>K</span><span>7</span><span>Q</span><span>2</span><span>M</span><span>X</span></p>
+          </li>
+          <li>
+            <h3>Send the code</h3>
+            <p>Text it, say it, shout it across the room. Your friend types it in and joins.</p>
+          </li>
+          <li>
+            <h3>Play</h3>
+            <p>Whoever joins takes Black and moves first. Next game, the other player opens. Wins are counted for as long as you stay connected.</p>
+          </li>
+        </ol>
+
+        <div class="under">
+          <h3>Under the board</h3>
+          <dl>
+            <div>
+              <dt>Peer to peer</dt>
+              <dd>Moves travel straight between the two browsers over a WebRTC data channel.</dd>
+            </div>
+            <div>
+              <dt>A matchmaker, not a middleman</dt>
+              <dd>A small signaling server introduces the two browsers to each other. After that, the game does not pass through it.</dd>
+            </div>
+            <div>
+              <dt>No accounts</dt>
+              <dd>No sign-up, no profile, no install. The room code is the whole login.</dd>
+            </div>
+            <div>
+              <dt>The honest small print</dt>
+              <dd>Direct means direct: as with any WebRTC connection, the two browsers learn each other's IP address, and some locked-down networks will not connect.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="play" id="play" aria-labelledby="play-title">
+        <p class="numeral" aria-hidden="true">5</p>
+        <h2 id="play-title">Your move.</h2>
+        <p>Open a room and send someone the code.</p>
+        <a class="btn btn-big" href="./">Play a friend <span aria-hidden="true">&rarr;</span></a>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <p><span lang="el">&pi;&#941;&nu;&tau;&epsilon;</span> is Greek for five.</p>
+      <p>
+        Open source, MIT licensed.
+        <a href="https://github.com/itwasmattgregg/Pente">Source on GitHub</a>
+      </p>
+    </footer>
+  </body>
+</html>
