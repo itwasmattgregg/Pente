@@ -46,12 +46,13 @@
                 aria-describedby="roomIdError"
               />
             </div>
-            <button type="submit" id="joinRoom" class="btn-secondary">Join Room</button>
+            <button type="submit" id="joinRoom" class="btn-secondary" aria-describedby="inviteNotice">Join Room</button>
           </form>
           <button type="button" id="disconnect" class="btn-danger" disabled>
             Disconnect
           </button>
         </div>
+        <div id="inviteNotice" class="invite-notice" role="status"></div>
         <div id="roomIdError" class="field-error" role="alert"></div>
         <div id="connectionStatus" class="status disconnected" role="status">
           Disconnected
@@ -62,6 +63,11 @@
             <span class="room-id-value" id="roomIdValue"></span>
             <button type="button" id="copyRoomId" class="btn-primary btn-small" aria-label="Copy room ID">Copy</button>
           </div>
+          <div class="invite-row">
+            <button type="button" id="copyInvite" class="btn-primary">Copy invite link</button>
+            <button type="button" id="shareInvite" class="btn-secondary" aria-label="Share invite link" hidden>Share</button>
+          </div>
+          <input type="text" id="inviteLink" class="invite-link" aria-label="Invite link" readonly hidden />
           <div id="copyStatus" class="copy-status" role="status"></div>
         </div>
       </div>
@@ -69,7 +75,7 @@
       <div class="rules-panel">
         <h2>How to Play</h2>
         <ul>
-          <li><strong>Getting Started:</strong> Click "Create Room" to start a game. Share the room code with your opponent. They click "Join Room" and enter the code. The person who joins goes first as Player 1 (Black).</li>
+          <li><strong>Getting Started:</strong> Click "Create Room" to start a game. Send your opponent the invite link, or share the room code for them to enter. They then click "Join Room". The person who joins goes first as Player 1 (Black).</li>
           <li><strong>Objective:</strong> Win by getting 5 stones in a row OR capturing 5 pairs (10 stones) of your opponent's stones.</li>
           <li><strong>Turns:</strong> Players alternate placing stones on the board. Player 1 (Black) goes first.</li>
           <li><strong>Captures:</strong> When you flank two adjacent opponent stones on both sides, they are removed and you score 1 capture (a pair counts as 1 capture).</li>
@@ -116,6 +122,7 @@
 
     <script src="game.js"></script>
     <script src="webrtc.js"></script>
+    <script src="invite.js"></script>
     <script src="app.js"></script>
   </body>
 </html>
