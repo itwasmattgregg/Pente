@@ -85,7 +85,11 @@ class FakeDataChannel {
 }
 
 class FakePeerConnection {
-    constructor() {
+    constructor(configuration) {
+        if (FakePeerConnection.rejectTurn && JSON.stringify(configuration).includes('turn:')) {
+            throw new SyntaxError('invalid ICE server');
+        }
+        this.configuration = configuration;
         this.connectionState = 'new';
         this.iceConnectionState = 'new';
         this.candidates = [];
@@ -130,10 +134,28 @@ class FakePeerConnection {
     }
 }
 
+// A fetch that stays pending until the test answers it, and rejects when aborted.
+// Without it window.fetch is missing, and webrtc.js goes straight to STUN only.
+function installFetch() {
+    const requests = [];
+    window.fetch = (url, { signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')));
+        requests.push({
+            url,
+            signal,
+            reject,
+            respond: (body) => resolve({ ok: true, json: async () => body }),
+            respondWith: resolve
+        });
+    });
+    return requests;
+}
+
 function install() {
     sockets.length = 0;
     peers.length = 0;
     FakeWebSocket.throwOnConstruct = false;
+    FakePeerConnection.rejectTurn = false;
     const location = { protocol: 'http:', hostname: 'example.test' };
     globalThis.location = location;
     globalThis.window = { location };
@@ -149,4 +171,6 @@ function install() {
 // Let pending promise callbacks run
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-module.exports = { install, settle, sockets, peers, FakeWebSocket, FakeDataChannel };
+module.exports = {
+    install, installFetch, settle, sockets, peers, FakeWebSocket, FakeDataChannel, FakePeerConnection
+};

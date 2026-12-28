@@ -1,3 +1,9 @@
+const STUN_SERVERS = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+];
+const MAX_EXTRA_ICE_SERVERS = 4;
+
 class WebRTCManager {
     constructor() {
         this.peerConnection = null;
@@ -14,6 +20,11 @@ class WebRTCManager {
         this.connectTimer = null;
         this.connectTimeoutMs = 10000;
         this.configTimeoutMs = 3000;
+        this.extraIceServers = []; // from /api/ice (a TURN relay), used in addition to STUN
+        this.iceRefreshAt = Infinity; // when the credentials in extraIceServers are getting old
+        this.iceRequest = null; // AbortController of the /api/ice request in progress
+        this.heldSignals = null; // signaling messages waiting for that request, in order
+        this.iceTimeoutMs = 3000;
         this.callbacks = {
             onConnectionChange: null,
             onStatusChange: null,
@@ -40,6 +51,7 @@ class WebRTCManager {
 
         this.roomId = String(roomId).trim().toUpperCase();
         this.isInitiator = isInitiator;
+        this.loadIceServers();
         this.connectToSignalingServer().catch((error) => {
             console.error('Error connecting to signaling server:', error);
         });
@@ -85,9 +97,7 @@ class WebRTCManager {
         ws.onmessage = (event) => {
             const message = this.parseMessage(event.data);
             if (message) {
-                this.handleSignalingMessage(message).catch((error) => {
-                    console.error('Error handling signaling message:', error);
-                });
+                this.receiveSignal(message);
             }
         };
 
@@ -118,6 +128,98 @@ class WebRTCManager {
         } finally {
             clearTimeout(timer);
         }
+    }
+
+    // Ask the page's own server for a TURN relay. This runs alongside connecting to the
+    // signaling server. Until it settles (at most iceTimeoutMs) signaling messages are held
+    // back, so a peer connection is never created too early and no message is lost.
+    loadIceServers() {
+        if (typeof window.fetch !== 'function') {
+            return;
+        }
+        const attemptId = this.attemptId;
+        const controller = new AbortController();
+        this.iceRequest = controller;
+        this.heldSignals = [];
+
+        this.fetchIceServers(controller).then(({ iceServers, ttl }) => {
+            if (attemptId !== this.attemptId) {
+                return; // Cancelled or replaced while waiting
+            }
+            const held = this.heldSignals;
+            this.heldSignals = null;
+            this.iceRequest = null;
+            if (iceServers.length > 0) {
+                this.extraIceServers = iceServers;
+                // Refresh at half of the lifetime, so there is always time left to connect
+                this.iceRefreshAt = Date.now() + ttl * 1000 / 2;
+                if (this.peerConnection) {
+                    // This was a refresh. The old peer connection has not been used yet.
+                    this.createPeerConnection();
+                }
+            }
+            for (const message of held) {
+                if (attemptId !== this.attemptId) {
+                    return; // An earlier message ended the attempt
+                }
+                this.dispatchSignal(message);
+            }
+        }).catch((error) => {
+            console.error('Error handling signaling message:', error);
+        });
+    }
+
+    // Never rejects: without a usable answer the game simply goes on without a relay
+    async fetchIceServers(controller) {
+        let timer = null;
+        const timeout = new Promise((resolve, reject) => {
+            timer = setTimeout(() => {
+                reject(new Error('timed out'));
+                controller.abort();
+            }, this.iceTimeoutMs);
+        });
+        const request = async () => {
+            const response = await window.fetch('/api/ice', { signal: controller.signal });
+            return response.ok ? response.json() : null; // e.g. 404 in local development
+        };
+        try {
+            return this.parseIceConfig(await Promise.race([request(), timeout]));
+        } catch (error) {
+            if (controller === this.iceRequest) {
+                // Without the error itself: a JSON error can quote the response
+                console.warn('Could not load the TURN configuration, continuing without it');
+            }
+            return this.parseIceConfig(null);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    // Keep only what RTCPeerConnection can be expected to accept
+    parseIceConfig(config) {
+        const entries = config && Array.isArray(config.iceServers) ? config.iceServers : [];
+        const iceServers = [];
+        for (const entry of entries) {
+            if (iceServers.length === MAX_EXTRA_ICE_SERVERS) {
+                break;
+            }
+            if (entry === null || typeof entry !== 'object') {
+                continue;
+            }
+            const { urls, username, credential } = entry;
+            const list = Array.isArray(urls) ? urls : [urls];
+            const hasCredentials = typeof username === 'string' && typeof credential === 'string';
+            if (list.length === 0 ||
+                !list.every((url) => typeof url === 'string' && /^(stun|turns?):[^\s]+$/.test(url)) ||
+                (username !== undefined && typeof username !== 'string') ||
+                (credential !== undefined && typeof credential !== 'string') ||
+                (!hasCredentials && list.some((url) => url.startsWith('turn')))) {
+                continue;
+            }
+            iceServers.push(hasCredentials ? { urls, username, credential } : { urls });
+        }
+        const ttl = config && Number.isFinite(config.ttl) && config.ttl > 0 ? config.ttl : 0;
+        return { iceServers, ttl };
     }
 
     // Priority: script[data-ws-server] attribute, window.WS_SERVER_URL, same host on port 8080
@@ -167,6 +269,26 @@ class WebRTCManager {
         }
         this.ws.send(JSON.stringify(message));
         return true;
+    }
+
+    receiveSignal(message) {
+        // A creator can wait for an opponent for longer than the TURN credentials last
+        if (message.type === 'peer-joined' && this.isInitiator && this.peerConnection &&
+            !this.heldSignals && !this.offerSent && Date.now() >= this.iceRefreshAt) {
+            this.loadIceServers();
+        }
+        // An error ends the attempt, so there is no reason to delay it
+        if (this.heldSignals && message.type !== 'error') {
+            this.heldSignals.push(message);
+            return;
+        }
+        this.dispatchSignal(message);
+    }
+
+    dispatchSignal(message) {
+        this.handleSignalingMessage(message).catch((error) => {
+            console.error('Error handling signaling message:', error);
+        });
     }
 
     async handleSignalingMessage(message) {
@@ -253,15 +375,8 @@ class WebRTCManager {
     createPeerConnection() {
         this.closePeerConnection();
 
-        const configuration = {
-            iceServers: [
-                { urls: 'stun:stun.l.google.com:19302' },
-                { urls: 'stun:stun1.l.google.com:19302' }
-            ]
-        };
-
         try {
-            const pc = new RTCPeerConnection(configuration);
+            const pc = this.openPeerConnection();
             this.peerConnection = pc;
 
             pc.onicecandidate = (event) => {
@@ -297,6 +412,19 @@ class WebRTCManager {
             console.error('Error creating peer connection:', error);
             this.failAttempt('Connection failed', 'Could not start a peer connection. Your browser may not support WebRTC.');
         }
+    }
+
+    openPeerConnection() {
+        if (this.extraIceServers.length > 0) {
+            try {
+                return new RTCPeerConnection({ iceServers: [...STUN_SERVERS, ...this.extraIceServers] });
+            } catch (error) {
+                console.warn('The browser rejected the TURN configuration, continuing without it');
+                this.extraIceServers = [];
+                this.iceRefreshAt = Infinity;
+            }
+        }
+        return new RTCPeerConnection({ iceServers: [...STUN_SERVERS] });
     }
 
     // Only 'failed' and 'closed' end the session. 'connected' is not reported as such
@@ -518,6 +646,14 @@ class WebRTCManager {
         this.attemptId++;
         this.closePeerConnection();
         this.closeSocket();
+        const iceRequest = this.iceRequest;
+        this.iceRequest = null;
+        this.heldSignals = null;
+        this.extraIceServers = [];
+        this.iceRefreshAt = Infinity;
+        if (iceRequest) {
+            iceRequest.abort();
+        }
         this.isInitiator = false;
         this.roomId = null;
         this.myPlayerNumber = null;

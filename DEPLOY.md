@@ -44,6 +44,7 @@ This guide explains how to deploy the Pente game to production. The application 
 
 - **Health check:** `GET /health` returns HTTP 200 while the server is running. Use `/health` as the health check path if your platform supports one, or open `https://<your-server-domain>/health` to check that the server is reachable.
 - **Allowed origins (recommended in production):** set `ALLOWED_ORIGINS` to the origin of your Vercel site, e.g. `https://your-site.example` (no path or trailing slash), once you know it from Step 2. Browser connections from other sites are then refused. Separate several origins with commas. Vercel preview deployments use different origins, so add any you want to be able to play from.
+- **Client addresses (set this on Railway):** the server limits connections and failed joins per client address. Behind a proxy it has to be told which request header holds the player's real address. On Railway, set `CLIENT_IP_HEADER` to `X-Real-IP` (not `X-Forwarded-For`). After deploying, the log should say `Client addresses are read from: x-real-ip header`. While the variable is unset behind a proxy, the per-address limits are switched off (the log says so once) and only the limits per connection and the overall caps apply. On other hosts, only name a header that the host itself sets or overwrites, because clients can forge any other. Railway's handling of this header is taken from its documentation and support forum and has not been tested against a live deployment.
 
 See [Environment Variables](#environment-variables) for the full list.
 
@@ -105,6 +106,34 @@ The attribute takes priority over `WS_SERVER_URL`, so remove it when you are don
 
 These headers are applied by Vercel only. If you host the frontend elsewhere, configure them there.
 
+### Optional: TURN relay
+
+By default the game uses only STUN, so players on strict networks (some mobile carriers, offices and schools) may be unable to connect. A TURN relay carries the game for those players. It stays off until you configure one of the two options below in **Vercel** (not on the signaling server) and redeploy.
+
+**Option A: Cloudflare Realtime TURN**
+
+1. In the Cloudflare dashboard go to **Realtime > TURN Server** and create a TURN key.
+2. Copy the **TURN key ID** and the **TURN key secret**. The secret is shown only once; if you lose it, create a new key.
+3. In Vercel (Settings > Environment Variables) add `CLOUDFLARE_TURN_KEY_ID` and `CLOUDFLARE_TURN_KEY_SECRET`, then redeploy.
+
+Cloudflare bills relayed traffic by the gigabyte (see its pricing page). The key secret stays on the server; players only ever receive credentials that expire.
+
+**Option B: your own relay with a shared secret**
+
+Run a TURN server that supports shared-secret credentials, such as [coturn](https://github.com/coturn/coturn) with `use-auth-secret`, `static-auth-secret=<secret>` and `realm=<your domain>`, and set:
+
+- `TURN_URLS`: a comma-separated list such as `turn:turn.example.com:3478,turns:turn.example.com:5349?transport=tcp`
+- `TURN_SECRET`: the same shared secret as on the relay
+
+Set quotas on the relay itself (in coturn: `user-quota`, `total-quota` and `max-bps`).
+
+**Both options**
+
+- `TURN_TTL_SECONDS` (optional): how long each credential is valid, from 60 to 86400 (default 3600).
+- To check it, open `/api/ice` on your site: it should list `turn:` addresses with a username and credential, or `{"iceServers":[]}` when TURN is off or the relay could not be reached.
+- The game has no logins, so anyone who visits the site can obtain a temporary credential. Expiry limits misuse but does not prevent it. Requests made from other websites are refused.
+- Neither option has been tested against a real relay from this repository's test suite.
+
 ## Option 2: Deploy Everything to Railway/Render
 
 If you prefer to host everything on one platform:
@@ -128,11 +157,14 @@ For a serverless approach, you could use:
 
 ### Frontend (Vercel)
 - `WS_SERVER_URL` (required): WebSocket server URL (e.g., `wss://your-server.example`)
+- `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_KEY_SECRET`, or `TURN_URLS`, `TURN_SECRET`; and `TURN_TTL_SECONDS` (all optional): see [Optional: TURN relay](#optional-turn-relay)
 
 ### Backend (Railway/Render)
 - `PORT`: Server port (usually auto-assigned)
 - `ALLOWED_ORIGINS` (optional, recommended in production): Comma-separated list of site origins allowed to connect. If unset, all origins are allowed
 - `MAX_ROOMS`, `MAX_CONNECTIONS` (optional): Limits on open rooms and connections. The defaults are defined in `server.js`
+- `CLIENT_IP_HEADER` (recommended behind a proxy; on Railway: `X-Real-IP`): Request header that holds the client's address, used for the per-address limits
+- `MAX_CONNECTIONS_PER_IP` (default 100 open at once), `MAX_CONNECTIONS_PER_IP_PER_MINUTE` (default 300), `MAX_FAILED_JOINS_PER_IP` (default 100 per 10 minutes) (optional): Limits per client address. Players in the same home or school share an address, so do not set these very low
 
 ## Testing
 

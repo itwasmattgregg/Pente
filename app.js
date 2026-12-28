@@ -20,7 +20,7 @@ window.penteConfigReady = (async () => {
 
 const ROOM_ID_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no look-alikes (I, L, O, 0, 1)
 const ROOM_ID_LENGTH = 6;
-const ROOM_ID_PATTERN = /^[A-Z0-9]{4,12}$/;
+const { ROOM_ID_PATTERN } = PenteInvite;
 
 const createBtn = document.getElementById('createRoom');
 const joinForm = document.getElementById('joinForm');
@@ -31,6 +31,9 @@ const roomIdError = document.getElementById('roomIdError');
 const roomIdDisplay = document.getElementById('roomIdDisplay');
 const roomIdValue = document.getElementById('roomIdValue');
 const copyStatus = document.getElementById('copyStatus');
+const shareInviteBtn = document.getElementById('shareInvite');
+const inviteLink = document.getElementById('inviteLink');
+const inviteNotice = document.getElementById('inviteNotice');
 const newGameButton = document.getElementById('newGameButton');
 const placeBar = document.getElementById('placeBar');
 const placeButton = document.getElementById('placeStone');
@@ -84,6 +87,7 @@ function beginAttempt() {
   disconnectRequested = false;
   connectionState = 'connecting';
   setRoomIdError('');
+  inviteNotice.textContent = '';
   hideMessage();
   setPhase('connecting');
 }
@@ -97,6 +101,7 @@ createBtn.addEventListener('click', () => {
   beginAttempt();
   roomIdValue.textContent = roomId;
   copyStatus.textContent = '';
+  inviteLink.hidden = true;
   roomIdDisplay.hidden = false;
   // The clicked button is now disabled, so give keyboard focus somewhere useful
   document.getElementById('copyRoomId').focus();
@@ -126,7 +131,11 @@ joinForm.addEventListener('submit', (event) => {
   webrtc.joinRoom(roomId);
 });
 
-roomIdInput.addEventListener('input', () => setRoomIdError(''));
+roomIdInput.addEventListener('input', () => {
+  setRoomIdError('');
+  // The notice names the invited room, which is no longer what the field says
+  inviteNotice.textContent = '';
+});
 
 disconnectBtn.addEventListener('click', () => {
   disconnectRequested = true;
@@ -146,6 +155,70 @@ document.getElementById('copyRoomId').addEventListener('click', async () => {
     copyStatus.textContent = "Couldn't copy automatically. The code is selected: copy it manually.";
   }
 });
+
+function getInviteUrl() {
+  return PenteInvite.buildInviteUrl(window.location.href, roomIdValue.textContent);
+}
+
+// For when the link can't be handed over automatically: show it, selected
+function showInviteLink(url, status) {
+  inviteLink.value = url;
+  inviteLink.hidden = false;
+  inviteLink.focus();
+  inviteLink.select();
+  copyStatus.textContent = status;
+}
+
+document.getElementById('copyInvite').addEventListener('click', async () => {
+  const url = getInviteUrl();
+  try {
+    await navigator.clipboard.writeText(url);
+    inviteLink.hidden = true;
+    copyStatus.textContent = 'Invite link copied!';
+  } catch (error) {
+    showInviteLink(url, "Couldn't copy automatically. The link is selected: copy it manually.");
+  }
+});
+
+shareInviteBtn.hidden = typeof navigator.share !== 'function';
+shareInviteBtn.addEventListener('click', async () => {
+  const url = getInviteUrl();
+  copyStatus.textContent = '';
+  try {
+    await navigator.share({ title: 'Pente', text: 'Play Pente with me', url });
+  } catch (error) {
+    // AbortError means the user closed the share sheet
+    if (error.name !== 'AbortError') {
+      showInviteLink(url, "Couldn't open sharing. The link is selected: copy it manually.");
+    }
+  }
+});
+
+// Opened from an invite link: fill in the code, but leave joining to the visitor, as it
+// reveals both players' IP addresses to each other.
+function readInvite() {
+  const url = window.location.href;
+  if (!PenteInvite.hasRoomParam(url)) {
+    return;
+  }
+  // Keep the code out of refreshes, bookmarks and screenshots
+  try {
+    history.replaceState(history.state, '', PenteInvite.removeRoomParam(url));
+  } catch (error) {
+    // Not allowed here (e.g. file://): the code just stays in the address bar
+  }
+  const roomId = PenteInvite.readRoomId(url);
+  if (roomId) {
+    roomIdInput.value = roomId;
+    inviteNotice.textContent = `You have been invited to room ${roomId}. Press Join Room to play.`;
+    joinBtn.focus();
+  } else {
+    roomIdInput.value = '';
+    setRoomIdError('That invite link is not valid. Ask your friend for the room code.');
+  }
+}
+
+readInvite();
 
 function endSession() {
   roomIdInput.value = '';
