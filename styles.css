@@ -1,0 +1,643 @@
+/* Pente — game page. Shares its look with the About page: board-cream paper
+   under a ruled grid, ink, the Fraunces display face and one indigo accent. */
+
+@font-face {
+  font-family: 'Fraunces';
+  src: url('marketing/fonts/fraunces-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --paper: #faf5e6;
+  --paper-deep: #f0e7cf;
+  --ink: #1a202c;
+  --ink-soft: #454b5a;
+  --rule: rgba(26, 32, 44, 0.1);
+  --rule-strong: rgba(26, 32, 44, 0.28);
+  --indigo: #4c51bf;
+  --take: #b0371b;
+  --go: #22543d;
+  --u: clamp(24px, 2.5vw, 40px); /* one square of the page grid */
+  --display: 'Fraunces', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  --text: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:focus-visible {
+  outline: 3px solid var(--indigo);
+  outline-offset: 2px;
+}
+
+body {
+  font-family: var(--text);
+  color: var(--ink);
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(to right, var(--rule) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--rule) 1px, transparent 1px);
+  background-size: var(--u) var(--u);
+  min-height: 100vh;
+  line-height: 1.5;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  height: calc(var(--u) * 2);
+  padding: 0 var(--u);
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+.mark {
+  font-size: inherit;
+  font-weight: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mark-stones {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.mark-stones i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.mark-word {
+  font-family: var(--display);
+  font-weight: 640;
+  font-size: 1.5rem;
+  letter-spacing: -0.02em;
+}
+
+.top .about-link {
+  margin: 0;
+  padding: 10px 2px;
+  text-align: right;
+}
+
+main {
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: calc(var(--u) * 1.5) 20px calc(var(--u) * 2);
+}
+
+.container {
+  width: 100%;
+}
+
+h2 {
+  font-family: var(--display);
+  font-weight: 560;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.connection-panel {
+  background: var(--paper-deep);
+  padding: 20px;
+  border: 2px solid var(--ink);
+  margin-bottom: 20px;
+}
+
+.connection-panel h2 {
+  font-size: 1.625rem;
+  margin-bottom: 15px;
+}
+
+.connection-controls {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.join-form {
+  display: flex;
+  gap: 10px;
+  flex: 1 1 300px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.join-field {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.join-field label {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.field-error {
+  color: var(--take);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.field-error:not(:empty) {
+  margin-top: 10px;
+}
+
+button {
+  min-height: 44px;
+  padding: 10px 22px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+  transition: background-color 0.2s, color 0.2s, border-color 0.2s;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--indigo);
+  border-color: var(--indigo);
+}
+
+.btn-secondary {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.btn-danger {
+  background: transparent;
+  border-color: var(--take);
+  color: var(--take);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--take);
+  color: #fff;
+}
+
+input {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: #fffdf6;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  width: 100%;
+}
+
+input::placeholder {
+  color: #5d6370;
+  letter-spacing: 0;
+}
+
+input[aria-invalid='true'] {
+  border-color: var(--take);
+}
+
+.status {
+  margin-top: 12px;
+  padding: 10px 12px 10px 14px;
+  border-left: 5px solid var(--ink);
+  background: var(--paper);
+  font-weight: 600;
+}
+
+.status.disconnected {
+  border-left-color: var(--ink-soft);
+  color: var(--ink-soft);
+}
+
+.status.connected {
+  border-left-color: var(--go);
+  color: var(--go);
+}
+
+.status.connecting {
+  border-left-color: var(--indigo);
+  color: #3c40a0;
+}
+
+.status.error {
+  border-left-color: var(--take);
+  color: var(--take);
+}
+
+.room-id {
+  margin-top: 12px;
+  padding: 14px;
+  background: var(--ink);
+  color: var(--paper);
+  text-align: center;
+  font-weight: 600;
+  font-size: 16px;
+}
+
+.room-id-label {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #e6dfcb;
+  margin-bottom: 8px;
+}
+
+.room-id-value {
+  font-size: 28px;
+  letter-spacing: 6px;
+  font-family: var(--mono);
+}
+
+.room-id-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.room-id .btn-small {
+  background: var(--paper);
+  border-color: var(--paper);
+  color: var(--ink);
+}
+
+.room-id .btn-small:hover:not(:disabled) {
+  background: #fff;
+  border-color: #fff;
+}
+
+.room-id :focus-visible {
+  outline-color: #b4c0ff;
+}
+
+.btn-small {
+  min-height: 36px;
+  padding: 6px 16px;
+}
+
+.copy-status {
+  min-height: 20px;
+  margin-top: 6px;
+  font-size: 14px;
+}
+
+.game-info {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.player-info {
+  text-align: center;
+  flex: 1;
+  min-width: 0;
+  padding: 12px 10px;
+  background: var(--paper);
+  /* Always reserve the border so nothing shifts when the turn changes */
+  border: 3px solid var(--rule-strong);
+}
+
+.player-info.you {
+  border-color: var(--indigo);
+  font-weight: 700;
+}
+
+.player-info.active {
+  background: var(--paper-deep);
+  border-color: var(--ink);
+}
+
+.turn-label {
+  margin-top: 5px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  visibility: hidden;
+}
+
+.player-info.active .turn-label {
+  visibility: visible;
+}
+
+.you-label {
+  color: var(--indigo);
+}
+
+.captures {
+  margin-top: 5px;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.wins {
+  margin-top: 5px;
+  font-size: 14px;
+  color: var(--indigo);
+  font-weight: 600;
+}
+
+.turn-status {
+  padding: 12px;
+  background: var(--ink);
+  color: var(--paper);
+  text-align: center;
+  font-family: var(--display);
+  font-size: 1.25rem;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+}
+
+.board-container {
+  display: flex;
+  justify-content: center;
+  margin: 20px 0;
+  container-type: inline-size;
+}
+
+#gameBoard {
+  /* 25px cells, shrinking so 19 of them plus the 6px of border always fit.
+     --page-gutter is the horizontal padding around the board. */
+  --page-gutter: 40px;
+  --cell-size: min(25px, calc((100vw - var(--page-gutter) - 6px) / 19));
+  width: calc(var(--cell-size) * 19 + 6px);
+  height: calc(var(--cell-size) * 19 + 6px);
+  border: 3px solid var(--ink);
+  background: var(--paper-deep);
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  forced-color-adjust: none; /* stone colours carry meaning */
+}
+
+@supports (width: 1cqi) {
+  #gameBoard {
+    /* Unlike vw, this accounts for a visible scrollbar */
+    --cell-size: min(25px, calc((100cqi - 6px) / 19));
+  }
+}
+
+.board-row {
+  display: flex;
+}
+
+.cell {
+  width: var(--cell-size);
+  height: var(--cell-size);
+  flex: none;
+  border: 1px solid rgba(26, 32, 44, 0.3);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cell:focus-visible {
+  outline-offset: 0;
+  z-index: 1;
+}
+
+.cell:hover {
+  background: rgba(76, 81, 191, 0.14);
+}
+
+.stone {
+  width: 80%;
+  height: 80%;
+  border-radius: 50%;
+  position: absolute;
+}
+
+.stone.black {
+  background: radial-gradient(circle at 34% 30%, #586175, var(--ink) 62%);
+}
+
+.stone.white {
+  background: radial-gradient(circle at 34% 30%, #ffffff, #e9e4d4);
+  border: 2px solid var(--ink);
+}
+
+.cell.aim-line {
+  background: rgba(76, 81, 191, 0.14);
+}
+
+.cell.aim {
+  background: rgba(76, 81, 191, 0.3);
+  outline: 2px solid var(--indigo);
+  outline-offset: -1px;
+  z-index: 1;
+}
+
+/* Where a touch player is aiming; becomes a real stone on "Place stone" */
+.ghost-stone {
+  width: 80%;
+  height: 80%;
+  border-radius: 50%;
+  position: absolute;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.ghost-stone.black {
+  background: var(--ink);
+}
+
+.ghost-stone.white {
+  background: #fdfcf7;
+  border: 2px dashed var(--ink);
+}
+
+.place-bar {
+  display: flex;
+  justify-content: center;
+  margin: -6px 0 16px;
+}
+
+.place-button {
+  width: 100%;
+  max-width: 481px;
+  min-height: 56px;
+  font-size: 17px;
+}
+
+/* Dot on the most recent stone */
+.last-move .stone::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 40%;
+  height: 40%;
+  border-radius: 50%;
+  background: #c53030;
+}
+
+.last-move .stone.black::after {
+  background: #fc8181;
+}
+
+.message {
+  margin-top: 15px;
+  padding: 16px;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  text-align: center;
+  font-weight: 600;
+  font-size: 16px;
+}
+
+#messageText {
+  margin-bottom: 10px;
+}
+
+.message.info {
+  color: var(--ink);
+}
+
+.message.winner {
+  border-color: var(--indigo);
+  color: var(--ink);
+}
+
+.message.winner #messageText {
+  font-family: var(--display);
+  font-size: 1.75rem;
+  font-weight: 560;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.message.error {
+  border-color: var(--take);
+  color: var(--take);
+}
+
+.new-game-button {
+  margin-top: 5px;
+  padding: 12px 28px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 16px;
+}
+
+.new-game-button:hover {
+  background: var(--indigo);
+  border-color: var(--indigo);
+}
+
+.rules-panel {
+  padding: 4px 0 4px 20px;
+  margin-bottom: 24px;
+  border-left: 3px solid var(--ink);
+}
+
+.rules-panel h2 {
+  font-size: 1.625rem;
+  margin-bottom: 12px;
+}
+
+.rules-panel ul {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--ink-soft);
+  line-height: 1.7;
+}
+
+.rules-panel li {
+  margin-bottom: 8px;
+}
+
+.rules-panel strong {
+  color: var(--ink);
+}
+
+@media (max-width: 600px) {
+  .top {
+    padding: 0 16px;
+  }
+
+  main {
+    padding: 20px 16px 40px;
+  }
+
+  .connection-panel {
+    padding: 15px;
+  }
+
+  input {
+    font-size: 16px; /* stops iOS zooming in on focus */
+  }
+
+  #gameBoard {
+    --page-gutter: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .stone.black,
+  .ghost-stone.black {
+    background: #1a202c;
+  }
+
+  .stone.white {
+    background: #f7fafc;
+  }
+}

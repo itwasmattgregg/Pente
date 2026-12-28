@@ -4,178 +4,255 @@ class WebRTCManager {
         this.dataChannel = null;
         this.ws = null;
         this.isInitiator = false;
-        this.roomId = null;
+        this.roomId = null; // null when idle (no session and no attempt running)
         this.myPlayerNumber = null; // 1 = black (joiner), 2 = white (creator)
         this.iceCandidates = [];
         this.remoteDescriptionSet = false;
+        this.offerSent = false;
+        this.channelOpened = false; // true once the data channel of this session has opened
+        this.attemptId = 0; // changes on every teardown, so async work can tell it is stale
+        this.connectTimer = null;
+        this.connectTimeoutMs = 10000;
+        this.configTimeoutMs = 3000;
         this.callbacks = {
             onConnectionChange: null,
             onStatusChange: null,
             onMessage: null,
             onError: null
         };
-        this.offerSent = false;
-        this.pendingOffer = null;
-    }
-
-    connectToSignalingServer() {
-        // Use environment variable if set, otherwise use default
-        let wsUrl = window.WS_SERVER_URL || 
-                    (window.location.protocol === 'https:' ? 'wss:' : 'ws:') + 
-                    '//' + window.location.hostname + ':8080';
-        
-        // If WS_SERVER_URL is set as a script data attribute, use that
-        const wsScript = document.querySelector('script[data-ws-server]');
-        if (wsScript && wsScript.dataset.wsServer) {
-            wsUrl = wsScript.dataset.wsServer;
-        }
-        
-        if (this.callbacks.onStatusChange) {
-            this.callbacks.onStatusChange('Connecting to server...', 'connecting');
-        }
-        
-        this.ws = new WebSocket(wsUrl);
-
-        this.ws.onopen = () => {
-            console.log('Connected to signaling server');
-            if (this.callbacks.onStatusChange) {
-                this.callbacks.onStatusChange('Connected to server', 'connecting');
-            }
-            // If we already have a roomId, send the create/join message
-            if (this.roomId) {
-                if (this.isInitiator) {
-                    console.log('Sending create room message for', this.roomId);
-                    this.ws.send(JSON.stringify({
-                        type: 'create',
-                        roomId: this.roomId
-                    }));
-                } else {
-                    console.log('Sending join room message for', this.roomId);
-                    this.ws.send(JSON.stringify({
-                        type: 'join',
-                        roomId: this.roomId
-                    }));
-                }
-            }
-        };
-
-        this.ws.onmessage = (event) => {
-            const message = JSON.parse(event.data);
-            this.handleSignalingMessage(message);
-        };
-
-        this.ws.onerror = (error) => {
-            console.error('WebSocket error:', error);
-            if (this.callbacks.onError) {
-                this.callbacks.onError('Failed to connect to server. Please check your connection.');
-            }
-            if (this.callbacks.onStatusChange) {
-                this.callbacks.onStatusChange('Connection failed', 'error');
-            }
-        };
-
-        this.ws.onclose = () => {
-            console.log('Disconnected from signaling server');
-            if (this.callbacks.onStatusChange && !this.isConnected()) {
-                this.callbacks.onStatusChange('Disconnected', 'disconnected');
-            }
-        };
     }
 
     createRoom(roomId) {
-        this.roomId = roomId;
-        this.isInitiator = true;
-        this.connectToSignalingServer();
-        // The onopen handler in connectToSignalingServer will send the create message
+        this.startAttempt(roomId, true);
     }
 
     joinRoom(roomId) {
-        this.roomId = roomId;
-        this.isInitiator = false;
-        this.connectToSignalingServer();
-        // The onopen handler in connectToSignalingServer will send the join message
+        this.startAttempt(roomId, false);
+    }
+
+    startAttempt(roomId, isInitiator) {
+        // Only one session at a time: drop whatever is left of the previous one
+        const wasConnected = this.channelOpened;
+        this.teardown();
+        if (wasConnected) {
+            this.notifyConnectionChange(false);
+        }
+
+        this.roomId = String(roomId).trim().toUpperCase();
+        this.isInitiator = isInitiator;
+        this.connectToSignalingServer().catch((error) => {
+            console.error('Error connecting to signaling server:', error);
+        });
+    }
+
+    async connectToSignalingServer() {
+        const attemptId = this.attemptId;
+        this.notifyStatus('Connecting to server...', 'connecting');
+
+        if (window.penteConfigReady) {
+            await this.waitForConfig();
+        }
+        if (attemptId !== this.attemptId) {
+            return; // Cancelled or replaced while waiting
+        }
+
+        let ws;
+        try {
+            ws = new WebSocket(this.resolveServerUrl());
+        } catch (error) {
+            console.error('Could not open WebSocket:', error);
+            this.failAttempt('Connection failed', 'Could not connect to the game server. The server address is not valid.');
+            return;
+        }
+
+        this.ws = ws;
+        let opened = false;
+
+        this.connectTimer = setTimeout(() => {
+            this.failAttempt('Connection failed', 'The game server did not respond. Please try again.');
+        }, this.connectTimeoutMs);
+
+        ws.onopen = () => {
+            opened = true;
+            clearTimeout(this.connectTimer);
+            this.notifyStatus('Connected to server', 'connecting');
+            this.sendSignal({
+                type: this.isInitiator ? 'create' : 'join',
+                roomId: this.roomId
+            });
+        };
+
+        ws.onmessage = (event) => {
+            const message = this.parseMessage(event.data);
+            if (message) {
+                this.handleSignalingMessage(message).catch((error) => {
+                    console.error('Error handling signaling message:', error);
+                });
+            }
+        };
+
+        const handleSocketEnd = () => {
+            if (this.channelOpened) {
+                // The game runs peer-to-peer, so it does not need the server any more
+                this.closeSocket();
+                return;
+            }
+            this.failAttempt('Connection failed', opened
+                ? 'Lost connection to the server. Please try again.'
+                : 'Failed to connect to server. Please check your connection.');
+        };
+        ws.onerror = handleSocketEnd;
+        ws.onclose = handleSocketEnd;
+    }
+
+    // Wait for the page to load its configuration, but never fail or hang because of it
+    async waitForConfig() {
+        let timer = null;
+        const timeout = new Promise((resolve) => {
+            timer = setTimeout(resolve, this.configTimeoutMs);
+        });
+        try {
+            await Promise.race([window.penteConfigReady, timeout]);
+        } catch (error) {
+            console.warn('Config could not be loaded, using defaults:', error);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    // Priority: script[data-ws-server] attribute, window.WS_SERVER_URL, same host on port 8080
+    resolveServerUrl() {
+        const isPlaceholder = (url) => /^wss:\/\/your-websocket-server-url\.com\/?$/i.test(url);
+
+        const wsScript = document.querySelector('script[data-ws-server]');
+        const attributeUrl = ((wsScript && wsScript.dataset.wsServer) || '').trim();
+        if (attributeUrl && !isPlaceholder(attributeUrl)) {
+            return attributeUrl;
+        }
+
+        const configUrl = typeof window.WS_SERVER_URL === 'string' ? window.WS_SERVER_URL.trim() : '';
+        if (/^wss?:\/\//i.test(configUrl) && !isPlaceholder(configUrl)) {
+            try {
+                new URL(configUrl);
+                return configUrl;
+            } catch (error) {
+                // e.g. 'ws://:8080', built from the empty hostname of a file:// page
+                console.warn('Ignoring invalid WS_SERVER_URL:', configUrl);
+            }
+        }
+
+        return (window.location.protocol === 'https:' ? 'wss:' : 'ws:') +
+            '//' + (window.location.hostname || 'localhost') + ':8080';
+    }
+
+    // Returns the parsed message, or null if it is not an object with a string type
+    parseMessage(data) {
+        let message = null;
+        try {
+            message = JSON.parse(data);
+        } catch (error) {
+            console.warn('Ignoring malformed message');
+            return null;
+        }
+        if (message === null || typeof message !== 'object' || typeof message.type !== 'string') {
+            console.warn('Ignoring message without a type');
+            return null;
+        }
+        return message;
+    }
+
+    sendSignal(message) {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+            return false;
+        }
+        this.ws.send(JSON.stringify(message));
+        return true;
     }
 
     async handleSignalingMessage(message) {
+        // Once the game is connected the server has no say in it any more. Only late
+        // ICE candidates are still useful, they can improve the peer-to-peer route.
+        if (this.channelOpened && message.type !== 'ice-candidate') {
+            return;
+        }
+
         switch (message.type) {
             case 'room-created':
-                console.log(`Room created: ${message.roomId}`);
+                if (!this.isInitiator) {
+                    break;
+                }
                 // Creator is Player 2 (white)
                 this.myPlayerNumber = 2;
-                if (this.callbacks.onStatusChange) {
-                    this.callbacks.onStatusChange(`Room created! Waiting for opponent... (Room: ${message.roomId})`, 'connecting');
-                }
-                await this.createPeerConnection(true);
+                this.notifyStatus(`Room created! Waiting for opponent... (Room: ${this.roomId})`, 'connecting');
+                // The offer is sent when we receive 'peer-joined'
+                this.createPeerConnection();
                 break;
 
             case 'room-joined':
-                console.log(`Joined room: ${message.roomId}`);
+                if (this.isInitiator) {
+                    break;
+                }
                 // Joiner is Player 1 (black)
                 this.myPlayerNumber = 1;
-                if (this.callbacks.onStatusChange) {
-                    this.callbacks.onStatusChange('Joined room! Waiting for connection...', 'connecting');
-                }
+                this.notifyStatus('Joined room! Waiting for connection...', 'connecting');
                 // Non-initiator creates peer connection and waits for offer
-                await this.createPeerConnection(false);
+                this.createPeerConnection();
                 break;
 
             case 'offer':
-                console.log('Received offer, creating answer...');
-                if (this.callbacks.onStatusChange) {
-                    this.callbacks.onStatusChange('Received connection request, responding...', 'connecting');
+                if (this.isInitiator || !this.peerConnection) {
+                    break;
                 }
+                this.notifyStatus('Received connection request, responding...', 'connecting');
                 await this.handleOffer(message.offer);
                 break;
 
             case 'answer':
-                console.log('Received answer, connection should establish...');
-                if (this.callbacks.onStatusChange) {
-                    this.callbacks.onStatusChange('Connection established! Opening data channel...', 'connecting');
+                if (!this.isInitiator || !this.peerConnection) {
+                    break;
                 }
+                this.notifyStatus('Connection established! Opening data channel...', 'connecting');
                 await this.handleAnswer(message.answer);
                 break;
 
             case 'ice-candidate':
-                console.log('Received ICE candidate');
                 await this.handleIceCandidate(message.candidate);
                 break;
 
-            case 'error':
-                console.error('Signaling error:', message.error);
-                if (this.callbacks.onError) {
-                    this.callbacks.onError(message.error);
-                }
-                if (this.callbacks.onStatusChange) {
-                    this.callbacks.onStatusChange(`Error: ${message.error}`, 'error');
-                }
+            case 'error': {
+                const text = typeof message.error === 'string' ? message.error : 'Unknown server error';
+                console.error('Signaling error:', text);
+                this.failAttempt(`Error: ${text}`, text);
                 break;
+            }
 
             case 'peer-joined':
-                console.log('Peer joined! Sending offer if we are the initiator...');
-                if (this.callbacks.onStatusChange) {
-                    this.callbacks.onStatusChange('Opponent joined! Establishing connection...', 'connecting');
+                if (!this.isInitiator || !this.peerConnection) {
+                    break;
                 }
-                // If we're the initiator and haven't sent the offer yet, send it now
-                if (this.isInitiator && this.peerConnection && !this.offerSent && !this.pendingOffer) {
-                    this.sendOffer();
-                }
+                this.notifyStatus('Opponent joined! Establishing connection...', 'connecting');
+                await this.sendOffer();
                 break;
 
             case 'peer-disconnected':
-                if (this.callbacks.onStatusChange) {
-                    this.callbacks.onStatusChange('Opponent disconnected', 'error');
+                if (this.isInitiator) {
+                    if (!this.offerSent) {
+                        break; // Nobody had joined our room yet
+                    }
+                    // Our room still exists: start over with a fresh peer connection
+                    // so the next person who joins gets an offer
+                    this.notifyStatus(`Opponent left. Waiting for opponent... (Room: ${this.roomId})`, 'connecting');
+                    this.createPeerConnection();
+                } else {
+                    this.failAttempt('Opponent disconnected', 'Your opponent left before the game started.');
                 }
                 break;
         }
     }
 
-    async createPeerConnection(isInitiator) {
-        // Reset state
-        this.iceCandidates = [];
-        this.remoteDescriptionSet = false;
-        this.offerSent = false;
-        this.pendingOffer = null;
-        
+    createPeerConnection() {
+        this.closePeerConnection();
+
         const configuration = {
             iceServers: [
                 { urls: 'stun:stun.l.google.com:19302' },
@@ -183,282 +260,318 @@ class WebRTCManager {
             ]
         };
 
-        this.peerConnection = new RTCPeerConnection(configuration);
-        
-        // Add error handlers
-        this.peerConnection.onerror = (error) => {
-            console.error('PeerConnection error:', error);
-            if (this.callbacks.onError) {
-                this.callbacks.onError('Connection error occurred.');
-            }
-        };
+        try {
+            const pc = new RTCPeerConnection(configuration);
+            this.peerConnection = pc;
 
-        if (isInitiator) {
-            this.dataChannel = this.peerConnection.createDataChannel('game', {
-                ordered: true
-            });
-            this.setupDataChannel();
-        } else {
-            this.peerConnection.ondatachannel = (event) => {
-                this.dataChannel = event.channel;
-                this.setupDataChannel();
+            pc.onicecandidate = (event) => {
+                if (event.candidate) {
+                    this.sendSignal({
+                        type: 'ice-candidate',
+                        roomId: this.roomId,
+                        candidate: event.candidate
+                    });
+                }
             };
-        }
 
-        this.peerConnection.onicecandidate = (event) => {
-            if (event.candidate) {
-                this.ws.send(JSON.stringify({
-                    type: 'ice-candidate',
-                    roomId: this.roomId,
-                    candidate: event.candidate
-                }));
+            pc.oniceconnectionstatechange = () => {
+                if (pc.iceConnectionState === 'failed') {
+                    this.handlePeerConnectionFailure();
+                } else if (pc.iceConnectionState === 'checking' && !this.channelOpened) {
+                    this.notifyStatus('Checking connection...', 'connecting');
+                }
+            };
+
+            pc.onconnectionstatechange = () => this.handleConnectionState(pc.connectionState);
+
+            if (this.isInitiator) {
+                this.setupDataChannel(pc.createDataChannel('game', { ordered: true }));
             } else {
-                // null candidate means ICE gathering is complete
-                console.log('ICE gathering complete');
+                pc.ondatachannel = (event) => {
+                    if (!this.dataChannel) {
+                        this.setupDataChannel(event.channel);
+                    }
+                };
             }
-        };
-
-        this.peerConnection.oniceconnectionstatechange = () => {
-            const state = this.peerConnection.iceConnectionState;
-            console.log('ICE connection state:', state);
-            if (this.callbacks.onStatusChange) {
-                switch (state) {
-                    case 'checking':
-                        this.callbacks.onStatusChange('Checking connection...', 'connecting');
-                        break;
-                    case 'connected':
-                    case 'completed':
-                        // Connection successful, but data channel might still be opening
-                        break;
-                    case 'failed':
-                        this.callbacks.onStatusChange('Connection failed. Please try again.', 'error');
-                        if (this.callbacks.onError) {
-                            this.callbacks.onError('Failed to establish peer connection. You may need to check your network settings.');
-                        }
-                        break;
-                    case 'disconnected':
-                        this.callbacks.onStatusChange('Connection lost', 'error');
-                        break;
-                }
-            }
-        };
-
-        this.peerConnection.onicegatheringstatechange = () => {
-            console.log('ICE gathering state:', this.peerConnection.iceGatheringState);
-        };
-
-        this.peerConnection.onconnectionstatechange = () => {
-            const state = this.peerConnection.connectionState;
-            const connected = state === 'connected';
-            
-            if (this.callbacks.onConnectionChange) {
-                this.callbacks.onConnectionChange(connected);
-            }
-            
-            if (this.callbacks.onStatusChange) {
-                switch (state) {
-                    case 'connecting':
-                        this.callbacks.onStatusChange('Connecting to peer...', 'connecting');
-                        break;
-                    case 'connected':
-                        this.callbacks.onStatusChange('Connected! Ready to play.', 'connected');
-                        break;
-                    case 'disconnected':
-                        this.callbacks.onStatusChange('Disconnected', 'disconnected');
-                        break;
-                    case 'failed':
-                        this.callbacks.onStatusChange('Connection failed. Please try again.', 'error');
-                        if (this.callbacks.onError) {
-                            this.callbacks.onError('Failed to establish peer connection.');
-                        }
-                        break;
-                }
-            }
-        };
-
-        if (isInitiator) {
-            // Don't send offer immediately - wait for peer-joined message
-            // The offer will be sent when we receive 'peer-joined'
-            this.offerSent = false;
-            this.pendingOffer = null;
+        } catch (error) {
+            console.error('Error creating peer connection:', error);
+            this.failAttempt('Connection failed', 'Could not start a peer connection. Your browser may not support WebRTC.');
         }
     }
 
-    setupDataChannel() {
-        this.dataChannel.onopen = () => {
-            console.log('Data channel opened - CONNECTION SUCCESSFUL!');
-            // Send player assignment to the other player
-            if (this.myPlayerNumber !== null) {
-                this.sendMessage({
-                    type: 'player-assignment',
-                    playerNumber: this.myPlayerNumber
-                });
-            }
-            if (this.callbacks.onConnectionChange) {
-                this.callbacks.onConnectionChange(true);
-            }
-            if (this.callbacks.onStatusChange) {
-                this.callbacks.onStatusChange('Connected! Ready to play.', 'connected');
-            }
-        };
-        
-        this.dataChannel.onbufferedamountlow = () => {
-            console.log('Data channel buffer low');
-        };
-        
-        console.log('Data channel state:', this.dataChannel.readyState);
-        if (this.dataChannel.readyState === 'open') {
-            // Channel already open
-            this.dataChannel.onopen();
+    // Only 'failed' and 'closed' end the session. 'connected' is not reported as such
+    // before the data channel is open, because messages can't be sent until then.
+    handleConnectionState(state) {
+        switch (state) {
+            case 'connecting':
+                if (!this.channelOpened) {
+                    this.notifyStatus('Connecting to peer...', 'connecting');
+                }
+                break;
+            case 'connected':
+                if (this.channelOpened) {
+                    // Recovered from a temporary 'disconnected'
+                    this.notifyStatus('Connected! Ready to play.', 'connected');
+                }
+                break;
+            case 'disconnected':
+                // Temporary: the browser either recovers or moves on to 'failed'
+                this.notifyStatus('Connection interrupted. Trying to reconnect...', 'connecting');
+                break;
+            case 'failed':
+            case 'closed':
+                this.handlePeerConnectionFailure();
+                break;
         }
+    }
 
-        this.dataChannel.onclose = () => {
-            console.log('Data channel closed');
-            if (this.callbacks.onConnectionChange) {
-                this.callbacks.onConnectionChange(false);
+    handlePeerConnectionFailure() {
+        if (this.channelOpened) {
+            this.failAttempt('Connection lost', 'Lost connection to your opponent.');
+        } else {
+            this.failAttempt('Connection failed. Please try again.',
+                'Failed to establish peer connection. You may need to check your network settings.');
+        }
+    }
+
+    setupDataChannel(channel) {
+        this.dataChannel = channel;
+
+        channel.onopen = () => {
+            if (this.channelOpened) {
+                return;
             }
-            if (this.callbacks.onStatusChange) {
-                this.callbacks.onStatusChange('Disconnected', 'disconnected');
+            this.channelOpened = true;
+            // Send player assignment to the other player
+            this.sendMessage({
+                type: 'player-assignment',
+                playerNumber: this.myPlayerNumber
+            });
+            this.notifyConnectionChange(true);
+            this.notifyStatus('Connected! Ready to play.', 'connected');
+        };
+
+        channel.onclose = () => {
+            if (this.channelOpened) {
+                this.endAttempt('Opponent disconnected', 'disconnected');
+            } else {
+                this.handlePeerConnectionFailure();
             }
         };
 
-        this.dataChannel.onerror = (error) => {
-            console.error('Data channel error:', error);
-            if (this.callbacks.onError) {
-                this.callbacks.onError('Data channel error occurred.');
-            }
+        channel.onerror = (event) => {
+            // Also fires when the opponent simply leaves. 'close' always follows and ends the session.
+            console.warn('Data channel error:', event && event.error);
         };
 
-        this.dataChannel.onmessage = (event) => {
-            const message = JSON.parse(event.data);
-            if (this.callbacks.onMessage) {
+        channel.onmessage = (event) => {
+            const message = this.parseMessage(event.data);
+            if (message && this.callbacks.onMessage) {
                 this.callbacks.onMessage(message);
             }
         };
+
+        if (channel.readyState === 'open') {
+            // Channel already open
+            channel.onopen();
+        }
     }
 
     async handleOffer(offer) {
+        const pc = this.peerConnection;
         try {
-            await this.peerConnection.setRemoteDescription(new RTCSessionDescription(offer));
-            this.remoteDescriptionSet = true;
-            
-            // Add any buffered ICE candidates
-            while (this.iceCandidates.length > 0) {
-                const candidate = this.iceCandidates.shift();
-                try {
-                    await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-                } catch (error) {
-                    console.error('Error adding buffered ICE candidate:', error);
-                }
+            await pc.setRemoteDescription(new RTCSessionDescription(offer));
+            await this.flushIceCandidates(pc);
+
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            if (pc === this.peerConnection) {
+                this.sendSignal({
+                    type: 'answer',
+                    roomId: this.roomId,
+                    answer: answer
+                });
             }
-            
-            const answer = await this.peerConnection.createAnswer();
-            await this.peerConnection.setLocalDescription(answer);
-            this.ws.send(JSON.stringify({
-                type: 'answer',
-                roomId: this.roomId,
-                answer: answer
-            }));
         } catch (error) {
-            console.error('Error handling offer:', error);
-            if (this.callbacks.onError) {
-                this.callbacks.onError('Failed to process connection offer: ' + error.message);
-            }
+            this.handleNegotiationError(pc, 'Failed to process connection offer: ', error);
         }
     }
 
     async handleAnswer(answer) {
+        const pc = this.peerConnection;
         try {
-            await this.peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
-            this.remoteDescriptionSet = true;
-            
-            // Add any buffered ICE candidates
-            while (this.iceCandidates.length > 0) {
-                const candidate = this.iceCandidates.shift();
-                try {
-                    await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-                } catch (error) {
-                    console.error('Error adding buffered ICE candidate:', error);
-                }
-            }
+            await pc.setRemoteDescription(new RTCSessionDescription(answer));
+            await this.flushIceCandidates(pc);
         } catch (error) {
-            console.error('Error handling answer:', error);
-            if (this.callbacks.onError) {
-                this.callbacks.onError('Failed to process connection answer: ' + error.message);
-            }
+            this.handleNegotiationError(pc, 'Failed to process connection answer: ', error);
         }
     }
 
     async sendOffer() {
-        if (!this.peerConnection || this.offerSent) {
+        const pc = this.peerConnection;
+        if (!pc || this.offerSent) {
             return;
         }
-        
+
+        this.offerSent = true;
         try {
-            console.log('Creating and sending offer...');
-            const offer = await this.peerConnection.createOffer({
-                offerToReceiveAudio: false,
-                offerToReceiveVideo: false
-            });
-            await this.peerConnection.setLocalDescription(offer);
-            this.ws.send(JSON.stringify({
-                type: 'offer',
-                roomId: this.roomId,
-                offer: offer
-            }));
-            this.offerSent = true;
-            console.log('Offer sent successfully');
-        } catch (error) {
-            console.error('Error creating offer:', error);
-            if (this.callbacks.onError) {
-                this.callbacks.onError('Failed to create connection offer: ' + error.message);
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            if (pc === this.peerConnection) {
+                this.sendSignal({
+                    type: 'offer',
+                    roomId: this.roomId,
+                    offer: offer
+                });
             }
+        } catch (error) {
+            this.handleNegotiationError(pc, 'Failed to create connection offer: ', error);
+        }
+    }
+
+    handleNegotiationError(pc, text, error) {
+        // Errors from a peer connection we already closed or replaced don't matter
+        if (pc !== this.peerConnection || this.channelOpened) {
+            return;
+        }
+        console.error(text, error);
+        this.failAttempt('Connection failed. Please try again.', text + error.message);
+    }
+
+    // Add the ICE candidates that arrived before the remote description was set
+    async flushIceCandidates(pc) {
+        if (pc !== this.peerConnection) {
+            return;
+        }
+        this.remoteDescriptionSet = true;
+        const candidates = this.iceCandidates;
+        this.iceCandidates = [];
+        for (const candidate of candidates) {
+            await this.addIceCandidate(pc, candidate);
         }
     }
 
     async handleIceCandidate(candidate) {
+        if (!candidate || !this.peerConnection) {
+            return;
+        }
+        if (this.remoteDescriptionSet) {
+            await this.addIceCandidate(this.peerConnection, candidate);
+        } else {
+            // Buffer ICE candidates until remote description is set
+            this.iceCandidates.push(candidate);
+        }
+    }
+
+    async addIceCandidate(pc, candidate) {
         try {
-            if (this.remoteDescriptionSet) {
-                await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-            } else {
-                // Buffer ICE candidates until remote description is set
-                this.iceCandidates.push(candidate);
-            }
+            await pc.addIceCandidate(new RTCIceCandidate(candidate));
         } catch (error) {
-            console.error('Error adding ICE candidate:', error);
             // Don't show error to user for ICE candidate issues, they're often harmless
+            if (pc === this.peerConnection) {
+                console.warn('Error adding ICE candidate:', error.message);
+            }
         }
     }
 
     sendMessage(message) {
-        if (this.dataChannel && this.dataChannel.readyState === 'open') {
+        if (!this.isConnected()) {
+            return false;
+        }
+        try {
             this.dataChannel.send(JSON.stringify(message));
+            return true;
+        } catch (error) {
+            console.error('Error sending message:', error);
+            return false;
         }
     }
 
     isConnected() {
-        return this.dataChannel && this.dataChannel.readyState === 'open';
+        return this.dataChannel !== null && this.dataChannel.readyState === 'open';
     }
 
     disconnect() {
-        if (this.dataChannel) {
-            this.dataChannel.close();
-            this.dataChannel = null;
+        this.endAttempt('Disconnected', 'disconnected');
+    }
+
+    failAttempt(statusText, errorText) {
+        this.endAttempt(statusText, 'error', errorText);
+    }
+
+    // End the current session or attempt (if any) and tell the page about it.
+    // The manager is already idle when the callbacks run, so they may start a new attempt.
+    endAttempt(statusText, state, errorText) {
+        if (this.roomId === null) {
+            return;
         }
-        if (this.peerConnection) {
-            this.peerConnection.close();
-            this.peerConnection = null;
+        this.teardown();
+        this.notifyConnectionChange(false);
+        this.notifyStatus(statusText, state);
+        if (errorText && this.callbacks.onError) {
+            this.callbacks.onError(errorText);
         }
-        if (this.ws) {
-            this.ws.close();
-            this.ws = null;
+    }
+
+    // Close everything and go back to idle without calling any callback. Safe to call repeatedly.
+    teardown() {
+        this.attemptId++;
+        this.closePeerConnection();
+        this.closeSocket();
+        this.isInitiator = false;
+        this.roomId = null;
+        this.myPlayerNumber = null;
+    }
+
+    closeSocket() {
+        clearTimeout(this.connectTimer);
+        this.connectTimer = null;
+        const ws = this.ws;
+        this.ws = null;
+        if (ws) {
+            // Detach first, so late events from this socket are ignored
+            ws.onopen = null;
+            ws.onmessage = null;
+            ws.onerror = null;
+            ws.onclose = null;
+            ws.close();
         }
+    }
+
+    closePeerConnection() {
+        const channel = this.dataChannel;
+        const pc = this.peerConnection;
+        this.dataChannel = null;
+        this.peerConnection = null;
         this.iceCandidates = [];
         this.remoteDescriptionSet = false;
         this.offerSent = false;
-        this.pendingOffer = null;
+        this.channelOpened = false;
+        if (channel) {
+            channel.onopen = null;
+            channel.onclose = null;
+            channel.onerror = null;
+            channel.onmessage = null;
+            channel.close();
+        }
+        if (pc) {
+            pc.onicecandidate = null;
+            pc.oniceconnectionstatechange = null;
+            pc.onconnectionstatechange = null;
+            pc.ondatachannel = null;
+            pc.close();
+        }
+    }
+
+    notifyStatus(text, state) {
+        if (this.callbacks.onStatusChange) {
+            this.callbacks.onStatusChange(text, state);
+        }
+    }
+
+    notifyConnectionChange(connected) {
         if (this.callbacks.onConnectionChange) {
-            this.callbacks.onConnectionChange(false);
+            this.callbacks.onConnectionChange(connected);
         }
     }
 
@@ -483,3 +596,6 @@ class WebRTCManager {
     }
 }
 
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { WebRTCManager };
+}
