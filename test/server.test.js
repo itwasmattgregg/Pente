@@ -376,3 +376,338 @@ test('reads limits from the environment', () => {
   assert.strictEqual(options.maxRooms, 7);
   assert.strictEqual(options.maxConnections, 1000);
 });
+
+// Per-IP limits. Client addresses are simulated with a trusted header, and
+// time with a clock that only moves when a test moves it.
+
+const IP_HEADER = 'x-real-ip';
+const IP_A = '203.0.113.7';
+const IP_B = '203.0.113.8';
+
+function fakeClock() {
+  const clock = { time: 1000, now: () => clock.time };
+  return clock;
+}
+
+function connectFrom(url, address, header = IP_HEADER) {
+  return connect(url, { headers: { [header]: address } });
+}
+
+async function assertAccepted(client) {
+  assert.deepStrictEqual(
+    await request(client, { type: 'unknown' }),
+    errorMessage('Unknown message type')
+  );
+}
+
+async function assertRefused(client) {
+  assert.deepStrictEqual(await client.next(), errorMessage('Server is busy'));
+  assert.strictEqual(await client.closed, 1013);
+}
+
+async function assertJoin(client, roomId, error) {
+  assert.deepStrictEqual(
+    await request(client, { type: 'join', roomId }),
+    error ? errorMessage(error) : { type: 'room-joined', roomId }
+  );
+}
+
+// Waits for the server to notice something, bounded by the test timeout
+async function until(condition) {
+  while (!condition()) {
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
+test('ignores address headers unless one is configured', { timeout: 5000 }, async (t) => {
+  const { signaling, url } = await startServer(t, { maxConnectionsPerIp: 1 });
+  await assertAccepted(await connectFrom(url, IP_A));
+  await assertRefused(await connectFrom(url, IP_B));
+  await assertRefused(await connectFrom(url, IP_B, 'x-forwarded-for'));
+  assert.deepStrictEqual([...signaling.trackedIps.keys()], ['127.0.0.1']);
+});
+
+test('limits each address in the configured header separately', { timeout: 5000 }, async (t) => {
+  const { signaling, url } = await startServer(t, {
+    clientIpHeader: 'X-Real-IP',
+    maxConnectionsPerIp: 1,
+  });
+  await assertAccepted(await connectFrom(url, IP_A));
+  await assertRefused(await connectFrom(url, IP_A));
+  await assertAccepted(await connectFrom(url, IP_B));
+  assert.deepStrictEqual([...signaling.trackedIps.keys()], [IP_A, IP_B]);
+});
+
+test('uses the last entry of an address list', { timeout: 5000 }, async (t) => {
+  const { signaling, url } = await startServer(t, {
+    clientIpHeader: 'x-forwarded-for',
+    maxConnectionsPerIp: 1,
+  });
+  await assertAccepted(await connectFrom(url, `198.51.100.1, ${IP_A}`, 'x-forwarded-for'));
+  await assertRefused(await connectFrom(url, `198.51.100.2,${IP_A}`, 'x-forwarded-for'));
+  await assertAccepted(await connectFrom(url, `${IP_A}, ${IP_B}`, 'x-forwarded-for'));
+  assert.deepStrictEqual([...signaling.trackedIps.keys()], [IP_A, IP_B]);
+});
+
+test('falls back to the socket address without a valid header', { timeout: 5000 }, async (t) => {
+  const { signaling, url } = await startServer(t, { clientIpHeader: IP_HEADER });
+  await connect(url);
+  const invalid = ['', 'unknown', '1.2.3', '1.2.3.4.5', '999.1.1.1', '[::1', ':::', `${IP_A},`];
+  for (const value of invalid) {
+    await connectFrom(url, value);
+  }
+  assert.deepStrictEqual(
+    [...signaling.trackedIps].map(([key, ip]) => [key, ip.connections]),
+    [['127.0.0.1', invalid.length + 1]]
+  );
+});
+
+test('groups the forms and /64 prefix of an address', { timeout: 5000 }, async (t) => {
+  for (const [key, values] of [
+    [IP_A, [IP_A, ` ${IP_A} `, `${IP_A}:4711`, `::ffff:${IP_A}`, `::FFFF:${IP_A}`, '::ffff:cb00:7107', `[::ffff:${IP_A}]:4711`]],
+    ['2001:db8:0:1::/64', ['2001:db8:0:1::1', '2001:DB8:0:1:ffff:ffff:ffff:ffff', '2001:0db8:0000:0001::', '[2001:db8:0:1::2]', '[2001:db8:0:1::2]:443', '2001:db8::1:0:0:0:3']],
+    ['2001:db8:0:2::/64', ['2001:db8:0:2::1']],
+    ['fe80:0:0:0::/64', ['fe80::1', 'fe80::1%eth0']],
+    ['0:0:0:0::/64', ['::1']],
+  ]) {
+    const { signaling, url } = await startServer(t, { clientIpHeader: IP_HEADER });
+    for (const value of values) {
+      await connectFrom(url, value);
+      assert.deepStrictEqual([...signaling.trackedIps.keys()], [key], value);
+    }
+    assert.strictEqual(signaling.trackedIps.get(key).connections, values.length);
+  }
+});
+
+test('closing a connection frees its slot exactly once', { timeout: 5000 }, async (t) => {
+  const { signaling, url } = await startServer(t, {
+    clientIpHeader: IP_HEADER,
+    maxConnectionsPerIp: 3,
+  });
+  const clients = [];
+  for (let i = 0; i < 3; i++) {
+    clients.push(await connectFrom(url, IP_A));
+  }
+  const ip = signaling.trackedIps.get(IP_A);
+
+  // One round for each way in which a connection can end
+  for (const end of [
+    (client) => client.ws.close(),
+    (client) => client.ws.terminate(),
+    (client) => client.sendRaw('x'.repeat(64 * 1024 + 1)), // server-side error
+    () => [...signaling.wss.clients][0].terminate(),
+  ]) {
+    // Refused connections must not change the count, neither now nor on close
+    await assertRefused(await connectFrom(url, IP_A));
+    await until(() => signaling.wss.clients.size === 3);
+    assert.strictEqual(ip.connections, 3);
+
+    const client = clients.shift();
+    end(client);
+    await client.closed;
+    await until(() => signaling.wss.clients.size === 2);
+    assert.strictEqual(ip.connections, 2);
+
+    clients.push(await connectFrom(url, IP_A));
+    await assertAccepted(clients.at(-1));
+    assert.strictEqual(ip.connections, 3);
+  }
+
+  clients.forEach((client) => client.ws.close());
+  await until(() => signaling.wss.clients.size === 0);
+  assert.strictEqual(ip.connections, 0);
+});
+
+test('a connection dropped by the heartbeat frees its slot', { timeout: 5000 }, async (t) => {
+  const { signaling, url } = await startServer(t, {
+    clientIpHeader: IP_HEADER,
+    maxConnectionsPerIp: 1,
+    heartbeatInterval: 100,
+  });
+  const silent = await connect(url, { autoPong: false, headers: { [IP_HEADER]: IP_A } });
+  await silent.closed;
+  await until(() => signaling.wss.clients.size === 0);
+  assert.strictEqual(signaling.trackedIps.get(IP_A).connections, 0);
+  await assertAccepted(await connectFrom(url, IP_A));
+});
+
+test('connections refused by the global cap are not counted', { timeout: 5000 }, async (t) => {
+  const { signaling, url } = await startServer(t, {
+    clientIpHeader: IP_HEADER,
+    maxConnections: 1,
+  });
+  await connectFrom(url, IP_A);
+  await assertRefused(await connectFrom(url, IP_A));
+  await assertRefused(await connectFrom(url, IP_B));
+  assert.strictEqual(signaling.trackedIps.get(IP_A).connections, 1);
+  assert.strictEqual(signaling.trackedIps.size, 1);
+});
+
+test('limits how fast an address opens connections', { timeout: 5000 }, async (t) => {
+  const clock = fakeClock();
+  const { url } = await startServer(t, {
+    clientIpHeader: IP_HEADER,
+    maxConnectionsPerIpPerMinute: 3,
+    now: clock.now,
+  });
+  for (let i = 0; i < 3; i++) {
+    const client = await connectFrom(url, IP_A);
+    client.ws.close();
+    await client.closed;
+  }
+  clock.time += 59999;
+  await assertRefused(await connectFrom(url, IP_A));
+  await assertAccepted(await connectFrom(url, IP_B));
+
+  // The refused attempt did not extend the window
+  clock.time += 1;
+  await assertAccepted(await connectFrom(url, IP_A));
+});
+
+test('failed joins add up across the connections of an address', { timeout: 5000 }, async (t) => {
+  const clock = fakeClock();
+  const { url } = await startServer(t, {
+    clientIpHeader: IP_HEADER,
+    maxFailedJoinsPerIp: 4,
+    failedJoinWindowMs: 5000,
+    now: clock.now,
+  });
+  const creator = await connectFrom(url, IP_B);
+  await request(creator, { type: 'create', roomId: 'ROOM01' });
+
+  // Every kind of failed join counts, and a successful one resets nothing
+  let client = await connectFrom(url, IP_A);
+  await assertJoin(client, 'NOROOM', 'Room does not exist');
+  await assertJoin(client, '!', 'Invalid room ID');
+  await assertJoin(client, 'ROOM01');
+  const other = await connectFrom(url, IP_A);
+  await assertJoin(other, 'ROOM01', 'Room is full');
+  client.ws.close();
+  await client.closed;
+  client = await connectFrom(url, IP_A);
+  await assertJoin(client, 'NOROOM', 'Room does not exist');
+
+  // Blocked, even for a room that exists and has space
+  clock.time += 4999;
+  client = await connectFrom(url, IP_A);
+  await assertJoin(client, 'ROOM01', 'Too many requests');
+  assert.strictEqual(await client.closed, 1008);
+
+  // Creating a room is still possible, and other addresses are unaffected
+  client = await connectFrom(url, IP_A);
+  assert.strictEqual(
+    (await request(client, { type: 'create', roomId: 'ROOM02' })).type,
+    'room-created'
+  );
+  const unaffected = await connectFrom(url, IP_B);
+  await assertJoin(unaffected, 'ROOM01');
+  unaffected.ws.close();
+  await unaffected.closed;
+  assert.deepStrictEqual(await creator.next(), { type: 'peer-joined' });
+  assert.deepStrictEqual(await creator.next(), { type: 'peer-disconnected' });
+  assert.deepStrictEqual(await creator.next(), { type: 'peer-joined' });
+  assert.deepStrictEqual(await creator.next(), { type: 'peer-disconnected' });
+
+  // The block ends with the window, which the refused join did not extend
+  clock.time += 1;
+  await assertJoin(await connectFrom(url, IP_A), 'ROOM01');
+});
+
+test('forgets addresses once nothing about them is left to count', { timeout: 5000 }, async (t) => {
+  const clock = fakeClock();
+  const { signaling, url } = await startServer(t, {
+    clientIpHeader: IP_HEADER,
+    failedJoinWindowMs: 120000,
+    ipSweepInterval: 5,
+    now: clock.now,
+  });
+  const { trackedIps } = signaling;
+  const sweeps = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+  const guesser = await connectFrom(url, IP_A);
+  await assertJoin(guesser, 'NOROOM', 'Room does not exist');
+  const visitor = await connectFrom(url, IP_B);
+  const staying = await connectFrom(url, '203.0.113.9');
+  guesser.ws.close();
+  visitor.ws.close();
+  await until(() => signaling.wss.clients.size === 1);
+  await sweeps();
+  assert.strictEqual(trackedIps.size, 3);
+
+  clock.time += 60000; // only the failed join still counts
+  await until(() => !trackedIps.has(IP_B));
+  assert.deepStrictEqual([...trackedIps.keys()], [IP_A, '203.0.113.9']);
+
+  clock.time += 60000;
+  await until(() => !trackedIps.has(IP_A));
+  await sweeps();
+  assert.deepStrictEqual([...trackedIps.keys()], ['203.0.113.9']);
+
+  // With all windows over, the last close removes the entry by itself
+  staying.ws.close();
+  await until(() => trackedIps.size === 0);
+});
+
+test('bounds the number of tracked addresses', { timeout: 5000 }, async (t) => {
+  const { signaling, url } = await startServer(t, {
+    clientIpHeader: IP_HEADER,
+    maxTrackedIps: 3,
+  });
+  const { trackedIps } = signaling;
+  await connectFrom(url, IP_A); // stays connected, so it is never evicted
+  for (let i = 1; i <= 10; i++) {
+    const client = await connectFrom(url, `198.51.100.${i}`);
+    await assertAccepted(client);
+    client.ws.close();
+    await until(() => signaling.wss.clients.size === 1);
+    assert.ok(trackedIps.size <= 3);
+  }
+  assert.deepStrictEqual([...trackedIps.keys()], [IP_A, '198.51.100.9', '198.51.100.10']);
+
+  // With no idle entry left, new addresses are still let in
+  for (const address of ['192.0.2.1', '192.0.2.2', '192.0.2.3']) {
+    await assertAccepted(await connectFrom(url, address));
+  }
+  assert.deepStrictEqual([...trackedIps.keys()], [IP_A, '192.0.2.1', '192.0.2.2', '192.0.2.3']);
+});
+
+test('never logs client addresses', { timeout: 5000 }, async (t) => {
+  const lines = [];
+  t.mock.method(console, 'log', (...args) => lines.push(args.join(' ')));
+  t.mock.method(console, 'error', (...args) => lines.push(args.join(' ')));
+  const { url } = await startServer(t, {
+    clientIpHeader: IP_HEADER,
+    maxConnectionsPerIp: 1,
+    maxFailedJoinsPerIp: 1,
+  });
+  const client = await connectFrom(url, IP_A);
+  await assertRefused(await connectFrom(url, IP_A));
+  await assertJoin(client, 'NOROOM', 'Room does not exist');
+  await assertJoin(client, 'NOROOM', 'Too many requests');
+  await connectFrom(url, 'not-an-address');
+  assert.ok(lines.length > 0);
+  assert.doesNotMatch(lines.join('\n'), /203\.0\.113|127\.0\.0\.1|not-an-address/);
+});
+
+test('reads the per-IP options from the environment', () => {
+  const options = optionsFromEnv({
+    CLIENT_IP_HEADER: ' X-Real-IP ',
+    MAX_CONNECTIONS_PER_IP: '5',
+    MAX_CONNECTIONS_PER_IP_PER_MINUTE: '6',
+    MAX_FAILED_JOINS_PER_IP: '7',
+  });
+  assert.strictEqual(options.clientIpHeader, 'x-real-ip');
+  assert.strictEqual(options.maxConnectionsPerIp, 5);
+  assert.strictEqual(options.maxConnectionsPerIpPerMinute, 6);
+  assert.strictEqual(options.maxFailedJoinsPerIp, 7);
+
+  const defaults = optionsFromEnv({
+    MAX_CONNECTIONS_PER_IP: '0',
+    MAX_CONNECTIONS_PER_IP_PER_MINUTE: '-1',
+    MAX_FAILED_JOINS_PER_IP: 'many',
+  });
+  assert.strictEqual(defaults.clientIpHeader, '');
+  assert.strictEqual(defaults.maxConnectionsPerIp, 100);
+  assert.strictEqual(defaults.maxConnectionsPerIpPerMinute, 300);
+  assert.strictEqual(defaults.maxFailedJoinsPerIp, 100);
+});
