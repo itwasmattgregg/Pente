@@ -419,12 +419,42 @@ async function until(condition) {
   }
 }
 
-test('ignores address headers unless one is configured', { timeout: 5000 }, async (t) => {
+test('counts direct connections by their socket address', { timeout: 5000 }, async (t) => {
   const { signaling, url } = await startServer(t, { maxConnectionsPerIp: 1 });
-  await assertAccepted(await connectFrom(url, IP_A));
-  await assertRefused(await connectFrom(url, IP_B));
-  await assertRefused(await connectFrom(url, IP_B, 'x-forwarded-for'));
+  await assertAccepted(await connect(url));
+  await assertRefused(await connect(url));
   assert.deepStrictEqual([...signaling.trackedIps.keys()], ['127.0.0.1']);
+});
+
+// Behind a proxy the socket address is the proxy's. Counting by it would put all
+// players under one limit, and an unconfigured header cannot be trusted either.
+test('has no per-address limit behind a proxy until a header is configured', { timeout: 5000 }, async (t) => {
+  const { signaling, url } = await startServer(t, {
+    maxConnectionsPerIp: 1,
+    maxFailedJoinsPerIp: 2,
+    maxConnections: 4,
+  });
+  const first = await connectFrom(url, IP_A);
+  await assertAccepted(first);
+  await assertAccepted(await connectFrom(url, IP_A));
+  await assertAccepted(await connectFrom(url, IP_B, 'x-forwarded-for'));
+  // The header value is never used as a key, and nothing is stored
+  assert.strictEqual(signaling.trackedIps.size, 0);
+
+  // Failed joins are not shared between these connections...
+  for (let i = 0; i < 2; i++) {
+    await assertJoin(first, 'NOROOM', 'Room does not exist');
+  }
+  const other = await connectFrom(url, IP_A);
+  await assertJoin(other, 'NOROOM', 'Room does not exist');
+
+  // ...and the global cap still holds and is released on close
+  await assertRefused(await connectFrom(url, IP_A));
+  other.ws.close();
+  await other.closed;
+  await until(() => signaling.wss.clients.size === 3);
+  await assertAccepted(await connectFrom(url, IP_A));
+  assert.strictEqual(signaling.trackedIps.size, 0);
 });
 
 test('limits each address in the configured header separately', { timeout: 5000 }, async (t) => {

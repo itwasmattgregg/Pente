@@ -25,11 +25,13 @@ const DEFAULT_OPTIONS = {
   closeTimeout: 2000, // ms a refused client gets to close cleanly
   allowedOrigins: [], // empty allows every origin
 
-  // Request header holding the client's address, e.g. 'x-real-ip'. Empty uses
-  // the socket address, which behind a proxy is the proxy's: all players then
-  // share the per-IP limits below. Set CLIENT_IP_HEADER when deploying behind
-  // a proxy (on Railway: X-Real-IP), but only to a header that the proxy
-  // itself sets, since clients can forge any other.
+  // Request header holding the client's address, e.g. 'x-real-ip'. Set
+  // CLIENT_IP_HEADER when deploying behind a proxy (on Railway: X-Real-IP),
+  // but only to a header that the proxy itself sets, since clients can forge
+  // any other. When it is empty, a request that came through a proxy (it
+  // carries one of PROXY_HEADERS) gets no per-IP limits, because its socket
+  // address is the proxy's and would lump all players together; a direct
+  // request is counted by its socket address.
   clientIpHeader: '',
 
   // Limits per client address. They are deliberately generous, because an
@@ -45,6 +47,9 @@ const DEFAULT_OPTIONS = {
 };
 
 const CONNECTION_WINDOW_MS = 60 * 1000;
+
+// Headers that proxies add; their presence means the socket address is a proxy
+const PROXY_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded'];
 
 function createSignalingServer(options = {}) {
   const config = { ...DEFAULT_OPTIONS, ...options };
@@ -78,7 +83,8 @@ function createSignalingServer(options = {}) {
       return;
     }
 
-    const ip = trackIp(getClientKey(req));
+    const clientKey = getClientKey(req);
+    const ip = clientKey ? trackIp(clientKey) : untrackedIp();
     if (
       ip.connections >= config.maxConnectionsPerIp ||
       countOf(ip.opened) >= config.maxConnectionsPerIpPerMinute
@@ -174,7 +180,32 @@ function createSignalingServer(options = {}) {
         );
       }
     }
+    if (!clientIpHeader && PROXY_HEADERS.some((name) => req.headers[name])) {
+      // The request came through a proxy, so the socket address is the proxy's
+      // and counting by it would put every player under one set of limits.
+      // Without knowing which header to trust there is no per-address limit;
+      // the limits per connection and the global caps still apply.
+      if (!warnedAboutIpHeader) {
+        warnedAboutIpHeader = true;
+        console.log(
+          'Requests arrive through a proxy but CLIENT_IP_HEADER is not set: ' +
+            'limits per client address are off'
+        );
+      }
+      return null;
+    }
     return normalizeIp(req.socket.remoteAddress) || 'unknown';
+  }
+
+  // Counters that belong to one connection only, for when the client's
+  // address is not known. They are never stored in trackedIps.
+  function untrackedIp() {
+    return {
+      key: null,
+      connections: 0,
+      opened: { count: 0, expiresAt: 0 },
+      failedJoins: { count: 0, expiresAt: 0 },
+    };
   }
 
   // Returns the entry of an address, creating it if needed. An entry with open
